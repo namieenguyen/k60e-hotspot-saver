@@ -1,58 +1,53 @@
 # K60E Hotspot Saver
 
-A SukiSU module for the Redmi K60E (`rembrandt`) that limits CPU boost while the Wi-Fi hotspot is on. It aims to reduce heat and battery drain during tethering. Heavy transfers, VPN processing and foreground apps may run slower.
+K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspot is on. It aims to reduce heat and battery drain during tethering. CPU-heavy tasks such as VPN processing may run slower. Power and temperature savings have yet to be measured.
 
-Version 1.1.0 moves the monitor and status report into a standalone ARM64 Rust executable. SukiSU still calls small shell scripts for installation, startup and Action. The module ID, frequency limits and saved state format are unchanged. You can install the ZIP over v1.0.0 and reboot.
-
-**This module uses stock frequency steps.** The inspected kernel exposes a table of frequencies and voltages, but I could not verify a supported CPU voltage offset control. The module leaves the voltage table, governor, minimum frequencies and thermal protections alone. It also leaves tethering offload, DNS, VPN, Wi-Fi bands and cellular settings alone.
+> **Compatibility:** This module was built for and tested only on the Redmi K60E (`rembrandt`) running LineageOS 23.2 GSI (ARM64 Android 16). The test device used kernel 5.10.226, the `mtk-cpufreq-hw` CPUFreq driver, and `ap0` for the hotspot. Other devices, ROMs, and kernels are untested.
 
 ## Install
 
-1. Use a rooted ARM64 K60E with SukiSU and a working module manager. The installer checks the vendor device name, CPU architecture, MediaTek driver and CPU policy files, then runs a read-only executable check. The hotspot interface must be `ap0`.
-2. Download the module ZIP from [GitHub Releases](https://github.com/namieenguyen/k60e-hotspot-saver/releases) or [build it locally](#build-and-test). Look for a filename like `k60e_hotspot_saver-1.1.0-f50f762.zip`. For an Actions artifact, extract the outer archive once to get the module ZIP and checksum.
-3. Copy the module ZIP to the phone. For example, with USB debugging enabled, run `adb push dist/k60e_hotspot_saver-1.1.0-f50f762.zip /sdcard/Download/` using your actual filename.
-4. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the module ZIP and reboot. No system overlay is needed.
-5. Turn on the Wi-Fi hotspot, wait about 15 seconds, then tap **Action** on the module. Check for `ap0 is up` and `capped` next to each eligible policy. Turn the hotspot off and check again after another polling interval.
+1. Make sure the phone is rooted with SukiSU and has SukiSU Manager installed.
+2. Download `k60e_hotspot_saver-<version>-<short SHA>.zip` from [GitHub Releases](https://github.com/namieenguyen/k60e-hotspot-saver/releases) or get it by [building locally](#build). If you downloaded a GitHub Actions artifact, extract the outer archive to find the module ZIP and its checksum.
+3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. You can install v1.1.0 over v1.0.0 using the same steps.
+4. Turn on the Wi-Fi hotspot, wait about 15 seconds, then tap **Action** on the module. Look for `ap0 is up` and `capped` beside each policy the module capped. Turn the hotspot off, wait another polling interval, and check the limits again.
 
-The Action button only reads status. You can also run it from a computer with root access through ADB.
+The installer checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. [Installer](module/customize.sh)
+
+Action is read-only. It shows the hotspot state, current and target limits, any saved maximum, and battery temperature and charge level when available. You can run the same check over ADB from a computer with USB debugging enabled and root access granted to the ADB shell.
 
 ```sh
 adb shell "su -c 'sh /data/adb/modules/k60e_hotspot_saver/action.sh'"
 ```
 
-## What changes
+To remove the module, turn off the hotspot and wait one polling interval. Then remove it in SukiSU Manager and reboot.
 
-These are the observed stock maxima and the selected ceilings on the reference K60E running Android 16 with kernel 5.10.226 and driver `mtk-cpufreq-hw`.
+## How it works
 
-| CPU policy | Cores | Stock maximum | Hotspot maximum |
+SukiSU starts the Rust monitor after boot. A file lock allows one monitor per module directory. The monitor checks the low bit (`IFF_UP`) in `/sys/class/net/ap0/flags` every 15 seconds while the phone is awake. The interface stays present when the hotspot is off, and its operational state can be `unknown`. Any service that brings `ap0` up can trigger the caps, even with zero connected clients. [Boot launcher](module/boot-completed.sh) · [Monitor](src/main.rs)
+
+The stock maxima are approximate readings from the test device. The table uses GHz for both columns. CPUFreq takes values in kHz, so the module writes a 1.5 GHz cap as `1500000`.
+
+| CPU policy | Cores | Stock maximum | Hotspot cap |
 | --- | --- | ---: | ---: |
-| policy0 | 0–3 | 2.0 GHz | 1.5 GHz |
-| policy4 | 4–6 | 3.0 GHz | 1.8 GHz |
-| policy7 | 7 | 3.1 GHz | 1.9 GHz |
+| `policy0` | 0–3 | 2.0 GHz | 1.5 GHz |
+| `policy4` | 4–6 | 3.0 GHz | 1.8 GHz |
+| `policy7` | 7 | 3.1 GHz | 1.9 GHz |
 
-The [boot script](module/boot-completed.sh) starts a single [Rust monitor](src/main.rs) after boot. Every 15 seconds while the device is awake, it reads the administrative UP bit of `ap0`. The interface exists even when the hotspot is off. Any use of that interface can activate the profile, even without a connected client.
+1. **Apply the caps.** When the monitor first sees `ap0` up, it checks each policy independently. It requires `mtk-cpufreq-hw`, a current maximum equal to the hardware maximum, and a cap listed in `scaling_available_frequencies` that is below that maximum and at or above `scaling_min_freq`. Policies that fail a check are skipped.
+2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap. It tries once per hotspot session, so a change by another service during the session can persist.
+3. **Restore when the hotspot goes down.** The monitor restores a valid saved maximum from the current boot if the current limit still matches its cap. If the current limit is lower, it leaves that limit in place and retries while the hotspot is down. If the current limit is higher, it drops the saved record and keeps the newer limit. It also attempts restoration on exit when the module is disabled or marked for removal, or when it receives `SIGHUP`, `SIGINT`, or `SIGTERM`. [CPUFreq logic](src/power.rs)
 
-- On activation, [power.rs](src/power.rs) writes only `scaling_max_freq` in CPUFreq. The driver still picks lower speeds as needed. A cluster is skipped if its maximum is already restricted, the requested step is absent, the minimum is too high or the driver is unsupported.
-- The monitor saves the original limits under the module's private `.state` directory, tied to the current boot. It makes one attempt per hotspot session. Android or another tuner can override the limits.
-- When the hotspot goes down, the monitor restores a saved maximum only if the current value still matches its cap. If a lower limit is visible, it waits for the cap to reappear. A higher value supersedes the saved limit. Avoid running other CPU tuners because identical limits cannot be distinguished.
+The module uses stock CPU frequency steps and writes only `scaling_max_freq`. The CPU governor can still pick lower speeds, and Android thermal management can still impose stricter limits. CPU voltages and Android networking settings are outside the profile.
 
-For background, see the [KernelSU module guide](https://kernelsu.org/guide/module.html) and [Linux CPUFreq documentation](https://docs.kernel.org/admin-guide/pm/cpufreq.html).
+## Possible conflicts with other modules
 
-## Measure the result
+- **CPU tuners, performance profiles, and battery savers** can write the same CPUFreq limits. An existing maximum cap makes Hotspot Saver skip that policy. A minimum above the target also prevents the cap. Changes made after Hotspot Saver applies its cap can override it for the rest of the session.
+- **Tuners that set the same cap** are harder to distinguish. If a second tuner sets the same value, Hotspot Saver can interpret it as its own cap and restore the saved maximum when the hotspot turns off. Use one module to manage CPU frequency limits during tethering.
+- **Hotspot or Wi-Fi modules** can affect detection if they bring `ap0` up for another purpose or move tethering to a different interface. To check the interface when Action reports `down or unavailable`, run `adb shell ip link show ap0`.
 
-Compare two unplugged 30-minute sessions, first with the module disabled and then enabled, rebooting between runs. Start at a similar battery temperature. Keep the phone in the same place with the screen off, the same hotspot band, client, signal conditions and workload. Record battery percentage, battery temperature and client throughput at the beginning and end. The Action screen reports battery temperature in °C. For either run, Android also reports `level` and `temperature` in `adb shell dumpsys battery` (temperature in tenths of a degree Celsius).
+## Build
 
-The modem, Wi-Fi radio, charging and software forwarding can still generate heat. The reference phone had tethering offload disabled and DNS and VPN modules installed. This module preserves that configuration. No reduction in temperature or battery drain has been measured yet.
-
-## Troubleshooting and removal
-
-- If Action reports `down or unavailable` while tethering, check `adb shell ip link show ap0`. A different interface name requires adapting the detector.
-- If Action shows `no saved limit`, check the current maximum against the table. A policy may have been skipped or a write denied. Turn the hotspot off and on to retry. Do not disable SELinux or thermal management.
-- To stop, turn off the hotspot, wait one polling interval, then disable or remove the module in SukiSU and reboot. Reboot also clears temporary CPU limits if the monitor was interrupted or a thermal restriction delayed restoration.
-
-## Build and test
-
-Install Git, Rust 1.89+ through rustup and a POSIX shell. From a Git checkout, install the ARM64 target once and run the tests and builder.
+Install Git and Rust 1.89 or newer through rustup. Run these commands from the root of a Git checkout in a POSIX shell. On Windows, use Git Bash or MSYS2.
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
@@ -62,12 +57,4 @@ cargo run --locked -p packager
 (cd dist && sha256sum -c -- *.sha256)
 ```
 
-The Rust packager invokes Cargo with the locked dependencies. The Rust toolchain's bundled linker builds a static ARM64 Linux executable for use under SukiSU. No Android NDK or Rust installation on the phone is required. On Windows, use Git Bash for the launcher tests and checksum verification. The ZIP and SHA-256 file are in `dist/`.
-
-The last seven characters before `.zip` are the first seven digits of the Git commit hash. Local builds use the current `HEAD`, even with uncommitted changes. Use the accompanying `.zip.sha256` file to verify the archive contents.
-
-## Automatic releases
-
-[GitHub Actions](.github/workflows/module.yml) runs the tests, checks the ARM64 executable and uploads the verified ZIP and checksum. To publish a new version, increase `version` and `versionCode` in [module.prop](module/module.prop), match the version in [Cargo.toml](Cargo.toml), refresh `Cargo.lock` with `cargo check`, and merge or push to `main`.
-
-After the checks pass, the workflow compares the version with the one before the push. A version increase creates the matching tag (for example, `v1.1.1`) at the tested commit and publishes a GitHub Release with generated notes, the ZIP and its checksum. You can also push a matching version tag to release an existing commit. Existing releases are skipped. Ordinary pushes with the same version, pull requests and manual runs only build and test.
+The Rust packager uses the bundled `rust-lld` linker to build a static ARM64 executable without an Android NDK. It writes the installable ZIP and its `.zip.sha256` checksum to `dist/`. The ZIP filename uses the numeric module version and the first seven characters of the current Git commit hash, even when the working tree has local edits. [Packager](tools/packager/src/main.rs)
