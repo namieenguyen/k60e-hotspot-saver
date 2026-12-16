@@ -1,6 +1,7 @@
 """Build the installable module from an explicit list of runtime files."""
 
 import hashlib
+import os
 import re
 import struct
 import subprocess
@@ -11,6 +12,50 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ("module.prop", "customize.sh", "boot-completed.sh", "action.sh")
 TARGET = "aarch64-unknown-linux-musl"
 BINARY = "hotspot-saver"
+
+
+def properties(text):
+    return dict(line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#"))
+
+
+def release_tag(props, ref, previous):
+    version = props["version"]
+    if ref.startswith("refs/tags/"):
+        if ref != f"refs/tags/{version}":
+            raise ValueError(f"Tag must match module version {version}")
+        return version
+    if ref != "refs/heads/main" or not previous or previous["version"] == version:
+        return ""
+
+    def numbers(tag):
+        return tuple(map(int, tag.removeprefix("v").split(".")))
+
+    if numbers(version) <= numbers(previous["version"]):
+        return ""
+    if int(props["versionCode"]) <= int(previous["versionCode"]):
+        raise ValueError("Increase versionCode for a new release")
+    return version
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+
+def publish_outputs(props, archive):
+    output = os.environ.get("GITHUB_OUTPUT")
+    if not output:
+        return
+    tag = ""
+    if os.environ.get("GITHUB_EVENT_NAME") == "push":
+        ref = os.environ["GITHUB_REF"]
+        before = os.environ.get("PUSH_BEFORE", "")
+        previous = None
+        if ref == "refs/heads/main" and before and before != "0" * 40:
+            previous = properties(git("show", f"{before}:module/module.prop"))
+        tag = release_tag(props, ref, previous)
+    with open(output, "a", encoding="utf-8") as stream:
+        print(f"archive={archive.name}", file=stream)
+        print(f"tag={tag}", file=stream)
 
 
 def build_binary():
@@ -40,7 +85,7 @@ def build():
             raise ValueError(f"{name} must be LF-terminated without a BOM")
         payload[name] = data
 
-    props = dict(line.split("=", 1) for line in payload["module.prop"].decode().splitlines())
+    props = properties(payload["module.prop"].decode())
     if props["id"] != "k60e_hotspot_saver" or not props["versionCode"].isdecimal():
         raise ValueError("Invalid module ID or versionCode")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", props["version"]):
@@ -49,7 +94,8 @@ def build():
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    archive = dist / f"{props['id']}-{props['version']}.zip"
+    commit = git("rev-parse", "HEAD")[:7]
+    archive = dist / f"{props['id']}-{props['version'].removeprefix('v')}-{commit}.zip"
     with zipfile.ZipFile(archive, "w") as package:
         for name, data in payload.items():
             info = zipfile.ZipInfo(name)  # Fixed timestamp for reproducible builds.
@@ -62,6 +108,7 @@ def build():
             raise ValueError("Invalid ZIP contents")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_bytes(f"{digest}  {archive.name}\n".encode())
+    publish_outputs(props, archive)
     print(f"{digest}  {archive}")
 
 
