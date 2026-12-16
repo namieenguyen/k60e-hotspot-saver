@@ -52,18 +52,17 @@ The modem, Wi-Fi radio, charging and software forwarding can still generate heat
 
 ## Build and test
 
-Install Git, Rust 1.89+ through rustup, Python 3.9+ and a POSIX shell. From a Git checkout, install the ARM64 target once and run the tests and builder.
+Install Git, Rust 1.89+ through rustup and a POSIX shell. From a Git checkout, install the ARM64 target once and run the tests and builder.
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
-cargo test --locked
-python3 -m unittest discover -s tests
+cargo test --locked --workspace
 sh tests/power.sh
-python3 tools/build.py
-(cd dist && sha256sum -c *.sha256)
+cargo run --locked -p packager
+(cd dist && sha256sum -c -- *.sha256)
 ```
 
-The Python packager invokes Cargo with the locked dependencies. The Rust toolchain's bundled linker builds a static ARM64 Linux executable for use under SukiSU. No Android NDK or Rust installation on the phone is required. On Windows, use Git Bash for shell commands and `python tools/build.py` if Python is installed as `python`. The ZIP and SHA-256 file are in `dist/`.
+The Rust packager invokes Cargo with the locked dependencies. The Rust toolchain's bundled linker builds a static ARM64 Linux executable for use under SukiSU. No Android NDK or Rust installation on the phone is required. On Windows, use Git Bash for the launcher tests and checksum verification. The ZIP and SHA-256 file are in `dist/`.
 
 The last seven characters before `.zip` are the first seven digits of the Git commit hash. Local builds use the current `HEAD`, even with uncommitted changes. Use the accompanying `.zip.sha256` file to verify the archive contents.
 

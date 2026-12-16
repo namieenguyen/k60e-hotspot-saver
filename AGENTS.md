@@ -15,16 +15,15 @@ Run from the repository root in a POSIX shell. On Windows, Git Bash or MSYS2 can
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-python3 -m unittest discover -s tests
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 for file in module/*.sh tests/*.sh; do sh -n "$file" || exit 1; done
 shellcheck -s sh -x -P module module/*.sh tests/*.sh
 sh tests/power.sh
 busybox sh tests/power.sh
-python3 tools/build.py
-(cd dist && sha256sum -c *.sha256)
+cargo run --locked -p packager
+(cd dist && sha256sum -c -- *.sha256)
 actionlint .github/workflows/module.yml
 ```
 
@@ -36,6 +35,6 @@ Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.
 
 ## Packaging and releases
 
-The Python builder invokes Cargo for a static ARM64 executable with the linker from `.cargo/config.toml`. Update the allowlist in `tools/build.py` when adding runtime files. Keep the ZIP root flat and exclude tests and local state. Name archives `k60e_hotspot_saver-<version>-<short SHA>.zip` using the numeric version and first seven Git commit hash characters. Update README instructions and the frequency table when behavior changes.
+The Rust packager invokes Cargo for a static ARM64 executable with the linker from `.cargo/config.toml`. Update the allowlist in `tools/packager/src/main.rs` when adding runtime files. Keep the ZIP root flat and exclude tests and local state. Name archives `k60e_hotspot_saver-<version>-<short SHA>.zip` using the numeric version and first seven Git commit hash characters. Update README instructions and the frequency table when behavior changes.
 
 Keep Cargo.toml and Cargo.lock in sync with the module version and increment versionCode for releases. A version increase on `main` automatically tags the tested commit and publishes the ZIP and checksum. Matching version tag pushes can also publish. Preserve existing tags and releases. Keep write permission scoped to the release job.

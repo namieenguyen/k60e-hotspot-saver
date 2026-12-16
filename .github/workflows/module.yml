@@ -22,8 +22,6 @@ jobs:
           persist-credentials: false
           # Compare against the tip before the entire push, including multiple commits.
           fetch-depth: 0
-      - name: Test release decisions and ZIP naming
-        run: python3 -m unittest discover -s tests
       - name: Prepare ARM64 and shell tools
         run: |
           rustup target add aarch64-unknown-linux-musl
@@ -33,10 +31,10 @@ jobs:
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64
         run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo test --locked --target aarch64-unknown-linux-musl
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --locked --workspace
+          cargo test --locked -p hotspot-saver --target aarch64-unknown-linux-musl
       - name: Test shell launchers
         run: |
           shellcheck -s sh -x -P module module/*.sh tests/*.sh
@@ -48,10 +46,10 @@ jobs:
         env:
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          python3 tools/build.py
+          cargo run --locked -p packager
           qemu-aarch64 target/aarch64-unknown-linux-musl/release/hotspot-saver status
           cd dist
-          sha256sum --check *.sha256
+          sha256sum --check -- *.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: k60e-hotspot-saver
