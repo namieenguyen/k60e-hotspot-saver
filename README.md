@@ -8,10 +8,16 @@ K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspo
 
 1. Make sure the phone is rooted with SukiSU and has SukiSU Manager installed.
 2. Download `k60e_hotspot_saver-<version>-<short SHA>.zip` from [GitHub Releases](https://github.com/namieenguyen/k60e-hotspot-saver/releases) or get it by [building locally](#build). If you downloaded a GitHub Actions artifact, extract the outer archive to find the module ZIP and its checksum.
-3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. You can install v1.1.0 over v1.0.0 using the same steps.
-4. Turn on the Wi-Fi hotspot, wait about 15 seconds, then tap **Action** on the module. Look for `ap0 is up` and `capped` beside each policy the module capped. Turn the hotspot off, wait another polling interval, and check the limits again.
+3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. You can install v1.2.0 over v1.1.0 using the same steps.
+4. Open the module's **WebUI** from **Modules** in SukiSU Manager. Turn on the Wi-Fi hotspot and allow one polling interval (about 15 seconds) for the status to show **Hotspot caps active**. The page shows the current CPU limits and how many caps the saver owns.
 
 The installer checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. [Installer](module/customize.sh)
+
+## WebUI and status
+
+Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. The **CPU undervolt** card reports **No offset applied** because the module only sets CPU frequency limits.
+
+The WebUI uses locally bundled [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) under the [Apache 2.0 license](module/webroot/material-symbols-LICENSE.txt).
 
 Action is read-only. It shows the hotspot state, current and target limits, any saved maximum, and battery temperature and charge level when available. You can run the same check over ADB from a computer with USB debugging enabled and root access granted to the ADB shell.
 
@@ -35,7 +41,7 @@ The stock maxima are approximate readings from the test device. The table uses G
 
 1. **Apply the caps.** When the monitor first sees `ap0` up, it checks each policy independently. It requires `mtk-cpufreq-hw`, a current maximum equal to the hardware maximum, and a cap listed in `scaling_available_frequencies` that is below that maximum and at or above `scaling_min_freq`. Policies that fail a check are skipped.
 2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap. It tries once per hotspot session, so a change by another service during the session can persist.
-3. **Restore when the hotspot goes down.** The monitor restores a valid saved maximum from the current boot if the current limit still matches its cap. If the current limit is lower, it leaves that limit in place and retries while the hotspot is down. If the current limit is higher, it drops the saved record and keeps the newer limit. It also attempts restoration on exit when the module is disabled or marked for removal, or when it receives `SIGHUP`, `SIGINT`, or `SIGTERM`. [CPUFreq logic](src/power.rs)
+3. **Restore when the hotspot goes down or the saver is paused.** The monitor restores a valid saved maximum from the current boot if the current limit still matches its cap. If the current limit is lower, it leaves that limit in place and retries while the hotspot is down or the saver is paused. If the current limit is higher, it drops the saved record and keeps the newer limit. It also attempts restoration on exit when the module is disabled or marked for removal, or when it receives `SIGHUP`, `SIGINT`, or `SIGTERM`. [CPUFreq logic](src/power.rs)
 
 The module uses stock CPU frequency steps and writes only `scaling_max_freq`. The CPU governor can still pick lower speeds, and Android thermal management can still impose stricter limits. CPU voltages and Android networking settings are outside the profile.
 

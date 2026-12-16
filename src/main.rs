@@ -13,9 +13,13 @@ fn main() -> io::Result<()> {
     let mut module = env::current_exe()?;
     module.pop();
     let device = Device::new(&module, std::path::Path::new("/"))?;
-    match env::args().nth(1).as_deref() {
-        Some("status") => device.status(io::stdout().lock()),
-        Some("monitor") => {
+    let mut args = env::args().skip(1);
+    match (args.next().as_deref(), args.next().as_deref(), args.next()) {
+        (Some("status"), None, None) => device.status(io::stdout().lock()),
+        (Some("webui-status"), None, None) => device.webui_status(io::stdout().lock()),
+        (Some("saver"), Some("on"), None) => device.set_saver(true),
+        (Some("saver"), Some("off"), None) => device.set_saver(false),
+        (Some("monitor"), None, None) => {
             let vendor = Command::new("/system/bin/getprop")
                 .arg("ro.product.vendor.device")
                 .output()?;
@@ -32,7 +36,9 @@ fn main() -> io::Result<()> {
             }
             monitor(&device, &stop, || thread::sleep(Duration::from_secs(15)))
         }
-        _ => Err(io::Error::other("usage: hotspot-saver status|monitor")),
+        _ => Err(io::Error::other(
+            "usage: hotspot-saver status|webui-status|saver on|saver off|monitor",
+        )),
     }
 }
 
@@ -44,10 +50,11 @@ fn monitor(device: &Device, stop: &AtomicBool, mut wait: impl FnMut()) -> io::Re
         .truncate(false)
         .open(device.state().join("lock"))?;
     lock.try_lock()?;
+    let presence = device.record_monitor()?;
 
     let mut active = false;
     while !stop.load(Ordering::Relaxed) && device.enabled() {
-        let up = device.hotspot_up();
+        let up = device.saver_enabled().unwrap_or(false) && device.hotspot_up();
         if up && !active {
             device.cap();
         } else if !up {
@@ -58,7 +65,10 @@ fn monitor(device: &Device, stop: &AtomicBool, mut wait: impl FnMut()) -> io::Re
         wait();
     }
     device.restore();
-    Ok(())
+    match fs::remove_file(presence) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 #[cfg(test)]

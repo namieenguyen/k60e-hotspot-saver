@@ -220,3 +220,113 @@ fn status_is_read_only() {
     );
     f.expect(CAPPED);
 }
+
+#[test]
+fn saver_toggle_restores_and_resumes_while_hotspot_stays_up() {
+    let f = Fixture::new();
+    f.put(FLAGS, "0x1");
+    let d = f.device();
+    let stop = AtomicBool::new(false);
+    let mut poll = 0;
+    monitor(&d, &stop, || {
+        poll += 1;
+        match poll {
+            1 => {
+                f.expect(CAPPED);
+                d.set_saver(false).unwrap();
+                d.set_saver(false).unwrap();
+                f.expect(CAPPED);
+                f.cpu(0, "scaling_max_freq", 1300000);
+            }
+            2 => {
+                f.expect([1300000, STOCK[1], STOCK[2]]);
+                assert!(!f.device().saver_enabled().unwrap());
+                assert!(!f.path("disable").exists());
+                f.cpu(0, "scaling_max_freq", CAPPED[0]);
+            }
+            3 => {
+                f.expect(STOCK);
+                d.set_saver(true).unwrap();
+                d.set_saver(true).unwrap();
+                f.expect(STOCK);
+            }
+            4 => {
+                f.expect(CAPPED);
+                stop.store(true, Ordering::Relaxed);
+            }
+            _ => panic!("monitor failed to stop"),
+        }
+    })
+    .unwrap();
+    f.expect(STOCK);
+    assert!(!f.path(".state/monitor").exists());
+}
+
+#[test]
+fn saver_setting_survives_boot_and_respects_manager_disable() {
+    let f = Fixture::new();
+    f.device().set_saver(false).unwrap();
+    f.put(BOOT, "new-boot\n");
+    f.put(FLAGS, "0x1");
+    f.device().set_saver(false).unwrap();
+    let stop = AtomicBool::new(false);
+    monitor(&f.device(), &stop, || {
+        f.expect(STOCK);
+        assert!(!f.device().saver_enabled().unwrap());
+        stop.store(true, Ordering::Relaxed);
+    })
+    .unwrap();
+    f.put("disable", "");
+    assert!(f.device().set_saver(true).is_err());
+    assert!(!f.device().saver_enabled().unwrap());
+    assert!(f.path("disable").exists());
+}
+
+#[test]
+fn webui_status_reports_current_ownership_and_process_without_writes() {
+    fn report(device: &Device) -> String {
+        let mut out = Vec::new();
+        device.webui_status(&mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    let f = Fixture::new();
+    let d = f.device();
+    let status = report(&d);
+    assert!(status.contains("\"running\":false,\"hotspot\":\"unavailable\""));
+    assert!(status.contains("\"applied_offset_mv\":0"));
+    assert!(!f.path(".state").exists());
+    assert!(!f.path(".paused").exists());
+    f.expect(STOCK);
+
+    f.put(FLAGS, "0x1");
+    f.cpu(4, "scaling_max_freq", CAPPED[1]);
+    f.cpu(7, "scaling_driver", "unsupported");
+    f.cap();
+    let pid = std::process::id();
+    d.record_monitor().unwrap();
+    let cmdline = format!("{}\0monitor\0", f.path("hotspot-saver").display());
+    f.put(&format!("proc/{pid}/cmdline"), &cmdline);
+    let status = report(&d);
+    assert!(status.contains("\"running\":true,\"hotspot\":\"up\""));
+    assert!(status.contains(
+        "\"name\":\"policy0\",\"target_khz\":1500000,\"max_khz\":1500000,\"capped\":true"
+    ));
+    assert!(status.contains(
+        "\"name\":\"policy4\",\"target_khz\":1800000,\"max_khz\":1800000,\"capped\":false"
+    ));
+    assert!(
+        status.contains(
+            "\"name\":\"policy7\",\"target_khz\":1900000,\"max_khz\":null,\"capped\":false"
+        )
+    );
+    f.put(&format!("proc/{pid}/cmdline"), "unrelated\0monitor\0");
+    assert!(report(&d).contains("\"running\":false"));
+    f.put(&format!("proc/{pid}/cmdline"), cmdline);
+    f.put(FLAGS, "0x0");
+    f.put(BOOT, "new-boot\n");
+    let status = report(&f.device());
+    assert!(status.contains("\"running\":false,\"hotspot\":\"down\""));
+    assert!(!status.contains("\"capped\":true"));
+    f.expect([CAPPED[0], CAPPED[1], STOCK[2]]);
+}

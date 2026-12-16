@@ -38,16 +38,74 @@ impl Device {
         self.module.join(".state")
     }
 
-    pub fn hotspot_up(&self) -> bool {
-        // ap0 persists when down and operstate can be unknown. Test IFF_UP.
-        let Ok(text) = fs::read_to_string(self.root.join("sys/class/net/ap0/flags")) else {
+    pub fn saver_enabled(&self) -> io::Result<bool> {
+        Ok(!self.module.join(".paused").try_exists()?)
+    }
+
+    pub fn set_saver(&self, enabled: bool) -> io::Result<()> {
+        if !self.enabled() {
+            return Err(io::Error::other("SukiSU module is disabled or unavailable"));
+        }
+        let marker = self.module.join(".paused");
+        if enabled {
+            match fs::remove_file(marker) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        } else {
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(marker)?;
+            Ok(())
+        }
+    }
+
+    pub fn record_monitor(&self) -> io::Result<PathBuf> {
+        let path = self.state().join("monitor");
+        fs::write(&path, format!("{} {}\n", self.boot, std::process::id()))?;
+        Ok(path)
+    }
+
+    fn monitor_running(&self) -> bool {
+        fn process_id(record: &str, boot: &str) -> Option<u32> {
+            let (record_boot, pid) = record.trim_end().split_once(' ')?;
+            (record_boot == boot).then_some(())?;
+            pid.parse().ok().filter(|&pid| pid != 0)
+        }
+
+        // Check the same-boot process and its command line without taking the monitor lock.
+        let Some(pid) = fs::read_to_string(self.state().join("monitor"))
+            .ok()
+            .and_then(|record| process_id(&record, &self.boot))
+        else {
             return false;
         };
+        let process = self.root.join(format!("proc/{pid}"));
+        let Ok(cmdline) = fs::read(process.join("cmdline")) else {
+            return false;
+        };
+        let bin = self.module.join("hotspot-saver");
+        let mut args = cmdline.split(|&b| b == 0);
+        let program = args.next();
+        args.next() == Some(b"monitor")
+            && (program == Some(bin.as_os_str().as_encoded_bytes())
+                || fs::read_link(process.join("exe")).is_ok_and(|exe| exe == bin))
+    }
+
+    pub fn hotspot_up(&self) -> bool {
+        self.hotspot_state() == Some(true)
+    }
+
+    fn hotspot_state(&self) -> Option<bool> {
+        // ap0 persists when down and operstate can be unknown. Test IFF_UP.
+        let text = fs::read_to_string(self.root.join("sys/class/net/ap0/flags")).ok()?;
         text.trim()
             .strip_prefix("0x")
             .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
             .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .is_some_and(|flags| flags & 1 != 0)
+            .map(|flags| flags & 1 != 0)
     }
 
     fn policies(&self) -> impl Iterator<Item = Policy<'_>> {
@@ -74,6 +132,38 @@ impl Device {
                 eprintln!("{} restore failed: {err}", policy.name);
             }
         }
+    }
+
+    pub fn webui_status(&self, mut out: impl Write) -> io::Result<()> {
+        let hotspot = match self.hotspot_state() {
+            Some(true) => "up",
+            Some(false) => "down",
+            None => "unavailable",
+        };
+        let enabled = self.saver_enabled()?;
+        let module_enabled = self.enabled();
+        let running = self.monitor_running();
+        write!(
+            out,
+            "{{\"enabled\":{enabled},\"module_enabled\":{module_enabled},\"running\":{running},\
+             \"hotspot\":\"{hotspot}\",\"policies\":["
+        )?;
+        for (index, policy) in self.policies().enumerate() {
+            if index != 0 {
+                write!(out, ",")?;
+            }
+            let name = policy.name;
+            let target = policy.target;
+            write!(out, "{{\"name\":\"{name}\",\"target_khz\":{target},")?;
+            if let Ok((max, hardware)) = policy.limits() {
+                let capped = max == target && policy.owned(hardware).unwrap_or(false);
+                write!(out, "\"max_khz\":{max},\"capped\":{capped}}}")?;
+            } else {
+                write!(out, "\"max_khz\":null,\"capped\":false}}")?;
+            }
+        }
+        // The module only changes CPU frequency limits.
+        writeln!(out, "],\"applied_offset_mv\":0}}")
     }
 
     pub fn status(&self, mut out: impl Write) -> io::Result<()> {
