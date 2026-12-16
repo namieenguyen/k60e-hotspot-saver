@@ -1,0 +1,20 @@
+#!/system/bin/sh
+
+# Sourced by the module installer.
+[ "$(getprop ro.product.vendor.device)" = rembrandt ] ||
+    abort "K60E Hotspot Saver requires ro.product.vendor.device=rembrandt."
+
+for n in 0 4 7; do
+    dir=/sys/devices/system/cpu/cpufreq/policy$n
+    [ "$(cat "$dir/scaling_driver")" = mtk-cpufreq-hw ] &&
+        [ -r "$dir/scaling_available_frequencies" ] &&
+        [ -w "$dir/scaling_max_freq" ] ||
+        abort "Unsupported CPU policy $n. Check the kernel and root access."
+done
+
+set_perm_recursive "$MODPATH" 0 0 0755 0644
+for script in "$MODPATH"/*.sh; do
+    set_perm "$script" 0 0 0755
+done
+ui_print "- Monitoring ap0 after reboot. Tap Action to check status."
+ui_print "- Uses stock CPU frequency steps. No voltage table changes."

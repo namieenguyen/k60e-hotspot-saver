@@ -1,0 +1,6 @@
+id=k60e_hotspot_saver
+name=K60E Hotspot Saver
+version=v1.0.0
+versionCode=10000
+author=K60E Hotspot Saver contributors
+description=Caps CPU boost while the Redmi K60E Wi-Fi hotspot is up. Tap Action to inspect limits and battery temperature.
