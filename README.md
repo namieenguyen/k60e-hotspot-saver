@@ -13,6 +13,12 @@ K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspo
 
 The installer checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. [Installer](module/customize.sh)
 
+## Update in SukiSU Manager
+
+If you installed v1.2.0 or earlier, install the first release with update support from storage and reboot. Once that release is installed, SukiSU Manager checks for newer releases when you open or refresh **Modules**. Tap **Update** on K60E Hotspot Saver when it appears, install the update, and reboot.
+
+The release workflow publishes `update.json` with the packaged `versionCode` and direct links to the ZIP and changelog. Increase both the module version and `versionCode` for each new release.
+
 ## WebUI and status
 
 Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. The **CPU undervolt** card reports **No offset applied** because the module only sets CPU frequency limits.

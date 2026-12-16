@@ -15,8 +15,8 @@ pub fn properties(text: &str) -> Result<HashMap<&str, &str>> {
 #[derive(Clone, Copy)]
 pub struct Version<'a> {
     pub tag: &'a str,
+    pub code: u64,
     components: [u64; 3],
-    code: u64,
 }
 
 impl<'a> Version<'a> {

@@ -4,3 +4,4 @@ version=v1.2.0
 versionCode=10200
 author=K60E Hotspot Saver contributors
 description=Caps CPU boost while the Redmi K60E Wi-Fi hotspot is up. Open the WebUI to view status and pause or resume the saver.
+updateJson=https://github.com/namieenguyen/k60e-hotspot-saver/releases/latest/download/update.json

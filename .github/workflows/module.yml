@@ -16,6 +16,7 @@ jobs:
     outputs:
       tag: ${{ steps.package.outputs.tag }}
       archive: ${{ steps.package.outputs.archive }}
+      version_code: ${{ steps.package.outputs.version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,6 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
           ARCHIVE: ${{ needs.build.outputs.archive }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           sha256sum --check "$ARCHIVE.sha256"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -85,5 +87,13 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent ||
               test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
           fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" > release-notes.json
+          title=$(jq -er .name release-notes.json)
+          jq -er .body release-notes.json > changelog.md
+          download_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          jq -n --arg version "$TAG" --argjson versionCode "$VERSION_CODE" \
+            --arg zipUrl "$download_url/$ARCHIVE" --arg changelog "$download_url/changelog.md" \
+            '{version: $version, versionCode: $versionCode, zipUrl: $zipUrl, changelog: $changelog}' > update.json
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes "$ARCHIVE" "$ARCHIVE.sha256"
+            --verify-tag --title "$title" --notes-file changelog.md \
+            "$ARCHIVE" "$ARCHIVE.sha256" update.json changelog.md
