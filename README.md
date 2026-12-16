@@ -2,13 +2,15 @@
 
 A SukiSU module for the Redmi K60E (`rembrandt`) that limits CPU boost while the Wi-Fi hotspot is on. It aims to reduce heat and battery drain during tethering. Heavy transfers, VPN processing and foreground apps may run slower.
 
+Version 1.1.0 moves the monitor and status report into a standalone ARM64 Rust executable. SukiSU still calls small shell scripts for installation, startup and Action. The module ID, frequency limits and saved state format are unchanged. You can install the ZIP over v1.0.0 and reboot.
+
 **This module uses stock frequency steps.** The inspected kernel exposes a table of frequencies and voltages, but I could not verify a supported CPU voltage offset control. The module leaves the voltage table, governor, minimum frequencies and thermal protections alone. It also leaves tethering offload, DNS, VPN, Wi-Fi bands and cellular settings alone.
 
 ## Install
 
-1. Use a rooted K60E with SukiSU and a working module manager. The installer checks the vendor device name, MediaTek driver and CPU policy files. The hotspot interface must be `ap0`.
-2. Get `k60e_hotspot_saver-v1.0.0.zip` from a GitHub Release or [build it locally](#build-and-test). For an Actions artifact, extract the outer archive once to get the module ZIP and checksum.
-3. Copy the module ZIP to the phone. From the project directory with USB debugging enabled, you can run `adb push dist/k60e_hotspot_saver-v1.0.0.zip /sdcard/Download/`.
+1. Use a rooted ARM64 K60E with SukiSU and a working module manager. The installer checks the vendor device name, CPU architecture, MediaTek driver and CPU policy files, then runs a read-only executable check. The hotspot interface must be `ap0`.
+2. Get `k60e_hotspot_saver-v1.1.0.zip` from a GitHub Release or [build it locally](#build-and-test). For an Actions artifact, extract the outer archive once to get the module ZIP and checksum.
+3. Copy the module ZIP to the phone. From the project directory with USB debugging enabled, you can run `adb push dist/k60e_hotspot_saver-v1.1.0.zip /sdcard/Download/`.
 4. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the module ZIP and reboot. No system overlay is needed.
 5. Turn on the Wi-Fi hotspot, wait about 15 seconds, then tap **Action** on the module. Check for `ap0 is up` and `capped` next to each eligible policy. Turn the hotspot off and check again after another polling interval.
 
@@ -28,9 +30,9 @@ These are the observed stock maxima and the selected ceilings on the reference K
 | policy4 | 4–6 | 3.0 GHz | 1.8 GHz |
 | policy7 | 7 | 3.1 GHz | 1.9 GHz |
 
-The [boot script](module/boot-completed.sh) starts a single background monitor after boot. Every 15 seconds while the device is awake, it reads the administrative UP bit of `ap0`. The interface exists even when the hotspot is off. Any use of that interface can activate the profile, even without a connected client.
+The [boot script](module/boot-completed.sh) starts a single [Rust monitor](src/main.rs) after boot. Every 15 seconds while the device is awake, it reads the administrative UP bit of `ap0`. The interface exists even when the hotspot is off. Any use of that interface can activate the profile, even without a connected client.
 
-- On activation, [power.sh](module/power.sh) writes only `scaling_max_freq`. The driver still picks lower speeds as needed. A cluster is skipped if its maximum is already restricted, the requested step is absent, the minimum is too high or the driver is unsupported.
+- On activation, [power.rs](src/power.rs) writes only `scaling_max_freq` in CPUFreq. The driver still picks lower speeds as needed. A cluster is skipped if its maximum is already restricted, the requested step is absent, the minimum is too high or the driver is unsupported.
 - The monitor saves the original limits under the module's private `.state` directory, tied to the current boot. It makes one attempt per hotspot session. Android or another tuner can override the limits.
 - When the hotspot goes down, the monitor restores a saved maximum only if the current value still matches its cap. If a lower limit is visible, it waits for the cap to reappear. A higher value supersedes the saved limit. Avoid running other CPU tuners because identical limits cannot be distinguished.
 
@@ -50,14 +52,16 @@ The modem, Wi-Fi radio, charging and software forwarding can still generate heat
 
 ## Build and test
 
-Use Python 3.9+ and a POSIX shell from the repository root. The builder uses only the Python standard library.
+Install Rust 1.89+ through rustup, Python 3.9+ and a POSIX shell. From the repository root, install the ARM64 target once and run the tests and builder.
 
 ```sh
+rustup target add aarch64-unknown-linux-musl
+cargo test --locked
 sh tests/power.sh
 python3 tools/build.py
 (cd dist && sha256sum -c *.sha256)
 ```
 
-On Windows, use Git Bash for the shell commands and `python tools/build.py` if Python is installed as `python`. The installable ZIP and SHA-256 file are in `dist/`. Only runtime files go into the ZIP, with `module.prop` at its root.
+The Python packager invokes Cargo with the locked dependencies. The Rust toolchain's bundled linker builds a static ARM64 Linux executable for use under SukiSU. No Android NDK or Rust installation on the phone is required. On Windows, use Git Bash for shell commands and `python tools/build.py` if Python is installed as `python`. The ZIP and SHA-256 file are in `dist/`.
 
-[GitHub Actions](.github/workflows/module.yml) checks the scripts, runs simulated tests in sh and BusyBox, and uploads the verified package for branch pushes, pull requests and manual runs. To release, bump `version` and `versionCode` in [module.prop](module/module.prop), commit, then push a matching tag such as `v1.0.0`. A matching tag push publishes the tested ZIP and checksum to GitHub Releases.
+[GitHub Actions](.github/workflows/module.yml) checks formatting, Clippy and the shell hooks. It runs Rust tests against simulated files natively and under ARM64 emulation, checks the release binary's status command, and uploads the package. To release, update [Cargo.toml](Cargo.toml), refresh `Cargo.lock`, bump both version fields in [module.prop](module/module.prop), commit, then push a matching tag such as `v1.1.0`. A matching tag push publishes the tested ZIP and checksum to GitHub Releases.

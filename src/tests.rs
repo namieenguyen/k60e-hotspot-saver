@@ -1,0 +1,222 @@
+use super::*;
+use std::path::PathBuf;
+use tempfile::TempDir;
+
+const FLAGS: &str = "sys/class/net/ap0/flags";
+const BOOT: &str = "proc/sys/kernel/random/boot_id";
+const CPU: &str = "sys/devices/system/cpu/cpufreq";
+const STOCK: [u32; 3] = [2_000_000, 3_000_000, 3_100_000];
+const CAPPED: [u32; 3] = [1_500_000, 1_800_000, 1_900_000];
+
+#[test]
+fn package_version_matches_module() {
+    let version = concat!("version=v", env!("CARGO_PKG_VERSION"));
+    assert!(
+        include_str!("../module/module.prop")
+            .lines()
+            .any(|line| line == version)
+    );
+}
+
+struct Fixture(TempDir);
+
+impl Fixture {
+    fn new() -> Self {
+        let f = Self(tempfile::tempdir().unwrap());
+        f.put("module.prop", "id=k60e_hotspot_saver");
+        f.put(BOOT, "test-boot\n");
+        for (n, max) in [0, 4, 7].into_iter().zip(STOCK) {
+            f.cpu(n, "scaling_driver", "mtk-cpufreq-hw");
+            f.cpu(n, "scaling_max_freq", max);
+            f.cpu(n, "cpuinfo_max_freq", max);
+            f.cpu(n, "scaling_min_freq", 500000);
+            f.cpu(
+                n,
+                "scaling_available_frequencies",
+                "1900000 1800000 1500000 500000 ",
+            );
+        }
+        f
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        self.0.path().join(path)
+    }
+
+    fn put(&self, path: &str, value: impl ToString) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, value.to_string()).unwrap();
+    }
+
+    fn cpu(&self, n: u8, file: &str, value: impl ToString) {
+        self.put(&format!("{CPU}/policy{n}/{file}"), value);
+    }
+
+    fn expect(&self, expected: [u32; 3]) {
+        for (n, max) in [0, 4, 7].into_iter().zip(expected) {
+            let path = self.path(&format!("{CPU}/policy{n}/scaling_max_freq"));
+            assert_eq!(
+                fs::read_to_string(path).unwrap().trim(),
+                max.to_string(),
+                "policy{n}"
+            );
+        }
+    }
+
+    fn device(&self) -> Device {
+        Device::new(self.0.path(), self.0.path()).unwrap()
+    }
+
+    fn cap(&self) {
+        let device = self.device();
+        fs::create_dir_all(device.state()).unwrap();
+        device.cap();
+    }
+}
+
+#[test]
+fn flags_require_a_valid_up_bit() {
+    let f = Fixture::new();
+    let d = f.device();
+    assert!(!d.hotspot_up());
+    for flags in ["0x0", "0x1002", "0x", "0x+1", "0xz1", "1", "0xfffffffff"] {
+        f.put(FLAGS, flags);
+        assert!(!d.hotspot_up(), "{flags}");
+    }
+    for flags in ["0x1", "0x1003\n", "0xF"] {
+        f.put(FLAGS, flags);
+        assert!(d.hotspot_up(), "{flags}");
+    }
+}
+
+#[test]
+fn transitions_respect_overrides_and_retry_masked_restore() {
+    let f = Fixture::new();
+    let mut poll = 0;
+    monitor(&f.device(), &AtomicBool::new(false), || {
+        poll += 1;
+        match poll {
+            1 => {
+                f.expect(STOCK);
+                f.put(FLAGS, "0x1003");
+            }
+            2 => {
+                f.expect(CAPPED);
+                f.cpu(0, "scaling_max_freq", 1300000);
+                f.cpu(4, "scaling_max_freq", 2200000);
+                f.cpu(7, "scaling_max_freq", STOCK[2]);
+            }
+            3 => {
+                f.expect([1300000, 2200000, STOCK[2]]);
+                fs::remove_file(f.path(FLAGS)).unwrap();
+            }
+            4 => {
+                f.expect([1300000, 2200000, STOCK[2]]);
+                f.cpu(0, "scaling_max_freq", CAPPED[0]);
+            }
+            5 => {
+                f.expect([STOCK[0], 2200000, STOCK[2]]);
+                f.put("disable", "");
+            }
+            _ => panic!("monitor failed to stop"),
+        }
+    })
+    .unwrap();
+    assert_eq!(poll, 5);
+}
+
+#[test]
+fn skips_ineligible_policies_independently() {
+    let f = Fixture::new();
+    f.cpu(0, "scaling_max_freq", 1700000);
+    f.cpu(4, "scaling_min_freq", 2000000);
+    f.cpu(
+        7,
+        "scaling_available_frequencies",
+        "3100000 11900000 500000",
+    );
+    f.cap();
+    f.expect([1700000, STOCK[1], STOCK[2]]);
+    f.device().restore();
+    f.expect([1700000, STOCK[1], STOCK[2]]);
+
+    f.cpu(0, "scaling_max_freq", STOCK[0]);
+    f.cpu(0, "scaling_driver", "unsupported");
+    f.cpu(4, "scaling_min_freq", "unknown");
+    f.cpu(7, "scaling_available_frequencies", "1900000");
+    f.cap();
+    f.expect([STOCK[0], STOCK[1], CAPPED[2]]);
+}
+
+#[test]
+fn restores_only_same_boot_matching_records() {
+    let f = Fixture::new();
+    f.cap();
+    f.expect(CAPPED);
+    assert_eq!(
+        fs::read_to_string(f.path(".state/policy0")).unwrap(),
+        "test-boot 2000000 1500000\n"
+    );
+    f.put(".state/policy4", "test-boot 9999999 1800000\n");
+    f.put(".state/policy7", "old-boot 3100000 1900000\n");
+    f.device().restore();
+    f.expect([STOCK[0], CAPPED[1], CAPPED[2]]);
+    assert!(!f.path(".state/policy7").exists());
+    f.put(BOOT, "");
+    assert!(Device::new(f.0.path(), f.0.path()).is_err());
+}
+
+#[test]
+fn failed_snapshot_prevents_write() {
+    let f = Fixture::new();
+    f.put(".state", "not a directory");
+    f.device().cap();
+    f.expect(STOCK);
+}
+
+#[test]
+fn lock_is_exclusive_and_shutdown_restores() {
+    for marker in ["disable", "remove", "signal"] {
+        let f = Fixture::new();
+        f.put(FLAGS, "0x1");
+        let stop = AtomicBool::new(false);
+        let d = f.device();
+        monitor(&d, &stop, || {
+            f.expect(CAPPED);
+            assert!(monitor(&d, &stop, || panic!("duplicate monitor")).is_err());
+            if marker == "signal" {
+                stop.store(true, Ordering::Relaxed);
+            } else {
+                f.put(marker, "");
+            }
+        })
+        .unwrap();
+        f.expect(STOCK);
+    }
+}
+
+#[test]
+fn status_is_read_only() {
+    let f = Fixture::new();
+    f.put(FLAGS, "0x1");
+    f.put("sys/class/power_supply/battery/temp", 237);
+    f.put("sys/class/power_supply/battery/capacity", 43);
+    let mut out = Vec::new();
+    f.device().status(&mut out).unwrap();
+    f.expect(STOCK);
+    assert!(!f.path(".state").exists());
+    let output = String::from_utf8(out).unwrap();
+    for text in ["ap0 is up", "no saved limit", "23.7 C", "43%"] {
+        assert!(output.contains(text), "{output}");
+    }
+    f.cap();
+    let mut out = Vec::new();
+    f.device().status(&mut out).unwrap();
+    assert!(
+        String::from_utf8(out)
+            .unwrap()
+            .contains("capped, saved 3000000")
+    );
+    f.expect(CAPPED);
+}
