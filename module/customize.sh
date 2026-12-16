@@ -14,12 +14,12 @@ for n in 0 4 7; do
         abort "Unsupported CPU policy $n. Check the kernel and root access."
 done
 
-set_perm_recursive "$MODPATH" 0 0 0755 0644
+set_perm "$MODPATH/module.prop" 0 0 0644
 for script in "$MODPATH"/*.sh; do
     set_perm "$script" 0 0 0755
 done
 set_perm "$MODPATH/hotspot-saver" 0 0 0755
 "$MODPATH/hotspot-saver" status >/dev/null ||
     abort "Cannot run the ARM64 hotspot-saver executable."
-ui_print "- Monitoring ap0 after reboot. Tap Action to check status."
+ui_print "- After reboot, open the module WebUI or tap Action to check status."
 ui_print "- Uses stock CPU frequency steps. No voltage table changes."

@@ -6,12 +6,16 @@ use sha2::{Digest, Sha256};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, System, ZipArchive, ZipWriter};
 
-use crate::Result;
+use crate::{BINARY, Result};
 
 pub fn write(dist: &Path, archive: &str, payload: &[(&str, Vec<u8>)]) -> Result<String> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, data) in payload {
-        let mode = if *name == "module.prop" { 0o644 } else { 0o755 };
+        let mode = if name.ends_with(".sh") || *name == BINARY {
+            0o755
+        } else {
+            0o644
+        };
         let options = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)
             .last_modified_time(DateTime::default())
@@ -77,15 +81,15 @@ mod tests {
     use std::io::Read;
 
     use super::*;
-    use crate::{BINARY, MODULE_FILES};
+    use crate::{MATERIAL_SYMBOLS, MODULE_FILES};
 
     #[test]
-    fn writes_a_deterministic_flat_zip_with_unix_modes_and_checksum() {
+    fn writes_a_deterministic_module_zip_with_unix_modes_and_checksum() {
         let dir = tempfile::tempdir().unwrap();
         let archive = "k60e_hotspot_saver-1.1.0-f50f762.zip";
         let payload: Vec<_> = MODULE_FILES
             .into_iter()
-            .chain([BINARY])
+            .chain([MATERIAL_SYMBOLS, BINARY])
             .map(|name| (name, name.as_bytes().to_vec()))
             .collect();
         let digest = write(dir.path(), archive, &payload).unwrap();
@@ -101,10 +105,9 @@ mod tests {
         for (index, (name, expected)) in payload.iter().enumerate() {
             let mut entry = package.by_index(index).unwrap();
             assert_eq!(entry.name().unwrap(), *name);
-            let mode = if *name == "module.prop" {
-                0o100644
-            } else {
-                0o100755
+            let mode = match *name {
+                "customize.sh" | "boot-completed.sh" | "action.sh" | BINARY => 0o100755,
+                _ => 0o100644,
             };
             assert_eq!(entry.unix_mode(), Some(mode));
             assert_eq!(entry.last_modified(), Some(DateTime::default()));

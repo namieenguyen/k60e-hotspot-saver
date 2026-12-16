@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <meta name="theme-color" content="#101517">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>K60E Hotspot Saver</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="app-bar">
+        <span class="icon-container brand" aria-hidden="true"><span class="symbol">wifi_tethering</span></span>
+        <div class="app-name">
+          <h1>K60E Hotspot Saver</h1>
+          <p>Redmi K60E</p>
+        </div>
+        <button class="refresh" id="refresh" type="button" aria-label="Refresh status">
+          <span class="symbol" aria-hidden="true">refresh</span>
+        </button>
+      </header>
+
+      <section class="status-card" id="status-card" aria-live="polite" aria-atomic="true">
+        <p class="status-badge">
+          <span class="symbol" aria-hidden="true">check</span>
+          <span id="status-label">Loading</span>
+        </p>
+        <h2 id="status-title">Checking hotspot saver</h2>
+        <p id="status-detail">Reading the monitor and CPU limits.</p>
+      </section>
+
+      <section class="setting" aria-labelledby="saver-label">
+        <div>
+          <h2 id="saver-label">Enable hotspot saver</h2>
+          <p id="saver-detail">Apply CPU caps while tethering</p>
+        </div>
+        <button class="switch" id="saver" type="button" role="switch" aria-checked="false" aria-labelledby="saver-label" aria-describedby="saver-detail" disabled>
+          <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
+        </button>
+      </section>
+      <p class="notice" id="notice" role="status"></p>
+
+      <section class="group" aria-labelledby="caps-label">
+        <h2 id="caps-label">CPU frequency caps</h2>
+        <ul class="policies">
+          <li data-policy="policy0">
+            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
+            <div><strong>Efficiency cores</strong><p class="policy-detail">policy0</p></div>
+            <span class="frequency">—</span>
+          </li>
+          <li data-policy="policy4">
+            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
+            <div><strong>Performance cores</strong><p class="policy-detail">policy4</p></div>
+            <span class="frequency">—</span>
+          </li>
+          <li data-policy="policy7">
+            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
+            <div><strong>Prime core</strong><p class="policy-detail">policy7</p></div>
+            <span class="frequency">—</span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="group" aria-labelledby="voltage-label">
+        <h2 id="voltage-label">CPU undervolt</h2>
+        <div class="voltage-card">
+          <span class="icon-container voltage-icon" aria-hidden="true"><span class="symbol">bolt</span></span>
+          <div>
+            <p class="voltage-value" id="voltage">No offset applied</p>
+            <p>Frequency caps use stock CPU steps.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

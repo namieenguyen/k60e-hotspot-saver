@@ -13,12 +13,17 @@ use release::Version;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const MODULE_ID: &str = "k60e_hotspot_saver";
-const MODULE_FILES: [&str; 4] = [
+const MODULE_FILES: [&str; 8] = [
     "module.prop",
     "customize.sh",
     "boot-completed.sh",
     "action.sh",
+    "webroot/index.html",
+    "webroot/style.css",
+    "webroot/app.js",
+    "webroot/material-symbols-LICENSE.txt",
 ];
+const MATERIAL_SYMBOLS: &str = "webroot/material-symbols.woff2";
 const TARGET: &str = "aarch64-unknown-linux-musl";
 const BINARY: &str = "hotspot-saver";
 
@@ -71,6 +76,10 @@ fn build(root: &Path) -> Result<()> {
         None
     };
 
+    payload.push((
+        MATERIAL_SYMBOLS,
+        fs::read(root.join("module").join(MATERIAL_SYMBOLS))?,
+    ));
     payload.push((BINARY, build_binary(root)?));
     let dist = root.join("dist");
     let digest = package::write(&dist, &archive, &payload)?;
