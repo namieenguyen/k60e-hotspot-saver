@@ -8,10 +8,16 @@ K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspo
 
 1. Make sure the phone is rooted with SukiSU and has SukiSU Manager installed.
 2. Download `k60e_hotspot_saver-<version>-<short SHA>.zip` from [GitHub Releases](https://github.com/namieenguyen/k60e-hotspot-saver/releases) or get it by [building locally](#build). If you downloaded a GitHub Actions artifact, extract the outer archive to find the module ZIP and its checksum.
-3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. You can install v1.2.0 over v1.1.0 using the same steps.
+3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. Use the same steps to install over an earlier version.
 4. Open the module's **WebUI** from **Modules** in SukiSU Manager. Turn on the Wi-Fi hotspot and allow one polling interval (about 15 seconds) for the status to show **Hotspot caps active**. The page shows the current CPU limits and how many caps the saver owns.
 
 The installer checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. [Installer](module/customize.sh)
+
+## Update in SukiSU Manager
+
+If you installed v1.2.0 or earlier, install v1.2.1 or later from storage and reboot to enable update checks. SukiSU Manager checks for newer releases when you open or refresh **Modules**. Tap **Update** on K60E Hotspot Saver when it appears, install the update, and reboot.
+
+The release workflow publishes `update.json` with the packaged `versionCode` and direct links to the ZIP and changelog. Increase both the module version and `versionCode` for each new release.
 
 ## WebUI and status
 

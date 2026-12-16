@@ -123,7 +123,11 @@ fn workflow_outputs(
         };
         tag = release::tag(version, git_ref, previous)?;
     }
-    Ok(format!("archive={archive}\ntag={}\n", tag.unwrap_or("")))
+    Ok(format!(
+        "archive={archive}\ntag={}\nversion_code={}\n",
+        tag.unwrap_or(""),
+        version.code,
+    ))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
@@ -176,9 +180,15 @@ mod tests {
 
         let root = Path::new(".");
         let push = workflow_outputs(root, version, &archive, Some("refs/tags/v1.1.0"), "").unwrap();
-        assert_eq!(push, format!("archive={archive}\ntag=v1.1.0\n"));
+        assert_eq!(
+            push,
+            format!("archive={archive}\ntag=v1.1.0\nversion_code=10100\n")
+        );
         let other_event = workflow_outputs(root, version, &archive, None, "unused").unwrap();
-        assert_eq!(other_event, format!("archive={archive}\ntag=\n"));
+        assert_eq!(
+            other_event,
+            format!("archive={archive}\ntag=\nversion_code=10100\n")
+        );
     }
 
     #[test]
@@ -221,6 +231,9 @@ mod tests {
             before.trim(),
         )
         .unwrap();
-        assert_eq!(outputs, format!("archive={archive}\ntag=v1.1.0\n"));
+        assert_eq!(
+            outputs,
+            format!("archive={archive}\ntag=v1.1.0\nversion_code=10100\n")
+        );
     }
 }
