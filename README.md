@@ -35,7 +35,7 @@ To remove the module, turn off the hotspot and wait one polling interval. Then r
 
 ## How it works
 
-SukiSU starts the Rust monitor after boot. A file lock allows one monitor per module directory. The monitor checks the low bit (`IFF_UP`) in `/sys/class/net/ap0/flags` every 15 seconds while the phone is awake. The interface stays present when the hotspot is off, and its operational state can be `unknown`. Any service that brings `ap0` up can trigger the caps, even with zero connected clients. [Boot launcher](module/boot-completed.sh) · [Monitor](src/main.rs)
+SukiSU starts the Rust monitor after boot. A file lock allows one monitor per module directory. The monitor checks the low bit (`IFF_UP`) in `/sys/class/net/ap0/flags` while the phone is awake. It polls every 15 seconds while waiting for the hotspot or when the saver is paused, and every second while the hotspot and saver are both on. The interface stays present when the hotspot is off, and its operational state can be `unknown`. Any service that brings `ap0` up can trigger the caps, even with zero connected clients. [Boot launcher](module/boot-completed.sh) · [Monitor](src/main.rs)
 
 The stock maxima are approximate readings from the test device. The table uses GHz for both columns. CPUFreq takes values in kHz, so the module writes a 1.5 GHz cap as `1500000`.
 
@@ -45,15 +45,15 @@ The stock maxima are approximate readings from the test device. The table uses G
 | `policy4` | 4–6 | 3.0 GHz | 1.8 GHz |
 | `policy7` | 7 | 3.1 GHz | 1.9 GHz |
 
-1. **Apply the caps.** When the monitor first sees `ap0` up, it checks each policy independently. It requires `mtk-cpufreq-hw`, a current maximum equal to the hardware maximum, and a cap listed in `scaling_available_frequencies` that is below that maximum and at or above `scaling_min_freq`. Policies that fail a check are skipped.
-2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap. It tries once per hotspot session, so a change by another service during the session can persist.
+1. **Apply the caps.** On each active poll, the monitor checks each policy independently. It requires `mtk-cpufreq-hw`, a current maximum equal to the hardware maximum, and a cap listed in `scaling_available_frequencies` that is below that maximum and at or above `scaling_min_freq`. A reset to the hardware maximum makes the policy eligible again on the next poll.
+2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap.
 3. **Restore when the hotspot goes down or the saver is paused.** The monitor restores a valid saved maximum from the current boot if the current limit still matches its cap. If the current limit is lower, it leaves that limit in place and retries while the hotspot is down or the saver is paused. If the current limit is higher, it drops the saved record and keeps the newer limit. It also attempts restoration on exit when the module is disabled or marked for removal, or when it receives `SIGHUP`, `SIGINT`, or `SIGTERM`. [CPUFreq logic](src/power.rs)
 
 The module uses stock CPU frequency steps and writes only `scaling_max_freq`. The CPU governor can still pick lower speeds, and Android thermal management can still impose stricter limits. CPU voltages and Android networking settings are outside the profile.
 
 ## Possible conflicts with other modules
 
-- **CPU tuners, performance profiles, and battery savers** can write the same CPUFreq limits. An existing maximum cap makes Hotspot Saver skip that policy. A minimum above the target also prevents the cap. Changes made after Hotspot Saver applies its cap can override it for the rest of the session.
+- **CPU tuners, performance profiles, and battery savers** can write the same CPUFreq limits. Hotspot Saver leaves limits below the hardware maximum in place. A minimum above the target also prevents the cap. The MediaTek Power HAL can briefly reset the caps to the hardware maximum between polls.
 - **Tuners that set the same cap** are harder to distinguish. If a second tuner sets the same value, Hotspot Saver can interpret it as its own cap and restore the saved maximum when the hotspot turns off. Use one module to manage CPU frequency limits during tethering.
 - **Hotspot or Wi-Fi modules** can affect detection if they bring `ap0` up for another purpose or move tethering to a different interface. To check the interface when Action reports `down or unavailable`, run `adb shell ip link show ap0`.
 

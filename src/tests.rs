@@ -91,11 +91,13 @@ fn flags_require_a_valid_up_bit() {
 }
 
 #[test]
-fn transitions_respect_overrides_and_retry_masked_restore() {
+fn transitions_reapply_stock_resets_and_respect_other_limits() {
     let f = Fixture::new();
     let mut poll = 0;
-    monitor(&f.device(), &AtomicBool::new(false), || {
+    monitor(&f.device(), &AtomicBool::new(false), |delay| {
         poll += 1;
+        let seconds = if (2..=4).contains(&poll) { 1 } else { 15 };
+        assert_eq!(delay, Duration::from_secs(seconds));
         match poll {
             1 => {
                 f.expect(STOCK);
@@ -108,14 +110,18 @@ fn transitions_respect_overrides_and_retry_masked_restore() {
                 f.cpu(7, "scaling_max_freq", STOCK[2]);
             }
             3 => {
-                f.expect([1300000, 2200000, STOCK[2]]);
-                fs::remove_file(f.path(FLAGS)).unwrap();
+                f.expect([1300000, 2200000, CAPPED[2]]);
+                f.cpu(7, "scaling_max_freq", STOCK[2]);
             }
             4 => {
+                f.expect([1300000, 2200000, CAPPED[2]]);
+                fs::remove_file(f.path(FLAGS)).unwrap();
+            }
+            5 => {
                 f.expect([1300000, 2200000, STOCK[2]]);
                 f.cpu(0, "scaling_max_freq", CAPPED[0]);
             }
-            5 => {
+            6 => {
                 f.expect([STOCK[0], 2200000, STOCK[2]]);
                 f.put("disable", "");
             }
@@ -123,7 +129,7 @@ fn transitions_respect_overrides_and_retry_masked_restore() {
         }
     })
     .unwrap();
-    assert_eq!(poll, 5);
+    assert_eq!(poll, 6);
 }
 
 #[test]
@@ -182,9 +188,9 @@ fn lock_is_exclusive_and_shutdown_restores() {
         f.put(FLAGS, "0x1");
         let stop = AtomicBool::new(false);
         let d = f.device();
-        monitor(&d, &stop, || {
+        monitor(&d, &stop, |_| {
             f.expect(CAPPED);
-            assert!(monitor(&d, &stop, || panic!("duplicate monitor")).is_err());
+            assert!(monitor(&d, &stop, |_| panic!("duplicate monitor")).is_err());
             if marker == "signal" {
                 stop.store(true, Ordering::Relaxed);
             } else {
@@ -228,7 +234,7 @@ fn saver_toggle_restores_and_resumes_while_hotspot_stays_up() {
     let d = f.device();
     let stop = AtomicBool::new(false);
     let mut poll = 0;
-    monitor(&d, &stop, || {
+    monitor(&d, &stop, |_| {
         poll += 1;
         match poll {
             1 => {
@@ -270,7 +276,7 @@ fn saver_setting_survives_boot_and_respects_manager_disable() {
     f.put(FLAGS, "0x1");
     f.device().set_saver(false).unwrap();
     let stop = AtomicBool::new(false);
-    monitor(&f.device(), &stop, || {
+    monitor(&f.device(), &stop, |_| {
         f.expect(STOCK);
         assert!(!f.device().saver_enabled().unwrap());
         stop.store(true, Ordering::Relaxed);

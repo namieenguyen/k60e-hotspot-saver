@@ -34,7 +34,7 @@ fn main() -> io::Result<()> {
                     signal_hook::flag::register(signal, stop.clone())?;
                 }
             }
-            monitor(&device, &stop, || thread::sleep(Duration::from_secs(15)))
+            monitor(&device, &stop, thread::sleep)
         }
         _ => Err(io::Error::other(
             "usage: hotspot-saver status|webui-status|saver on|saver off|monitor",
@@ -42,7 +42,7 @@ fn main() -> io::Result<()> {
     }
 }
 
-fn monitor(device: &Device, stop: &AtomicBool, mut wait: impl FnMut()) -> io::Result<()> {
+fn monitor(device: &Device, stop: &AtomicBool, mut wait: impl FnMut(Duration)) -> io::Result<()> {
     fs::create_dir_all(device.state())?;
     let lock = File::options()
         .write(true)
@@ -52,17 +52,18 @@ fn monitor(device: &Device, stop: &AtomicBool, mut wait: impl FnMut()) -> io::Re
     lock.try_lock()?;
     let presence = device.record_monitor()?;
 
-    let mut active = false;
     while !stop.load(Ordering::Relaxed) && device.enabled() {
         let up = device.saver_enabled().unwrap_or(false) && device.hotspot_up();
-        if up && !active {
+        let delay = if up {
+            // The vendor power HAL can reset caps during a hotspot session.
             device.cap();
-        } else if !up {
+            Duration::from_secs(1)
+        } else {
             // Retry restoration if a stricter thermal limit masked our cap.
             device.restore();
-        }
-        active = up;
-        wait();
+            Duration::from_secs(15)
+        };
+        wait(delay);
     }
     device.restore();
     match fs::remove_file(presence) {
