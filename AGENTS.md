@@ -25,6 +25,10 @@ actionlint .github/workflows/module.yml
 
 Tests use temporary fixture files. Add regression cases for detector, ownership and restoration changes. For device checks, start with `adb devices -l`, vendor properties, `/sys/class/net/ap0/flags` and CPUFreq reads. Keep automated testing off live CPU controls. Separate simulated results from measured hotspot performance. Avoid committing device identifiers, network details or raw dumps.
 
+## Commit messages
+
+Follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/) for every commit. Use `<type>: <description>` or `<type>(<scope>): <description>`. Choose a type that describes the change, such as `feat`, `fix`, `docs`, `test` or `ci`. For example, `fix(power): preserve existing CPU limits`.
+
 ## Packaging and releases
 
 Update the allowlist in `tools/build.py` when adding runtime files. Keep the ZIP root flat and exclude tests and local state. Update README instructions and the frequency table when behavior changes. Increment both version fields for releases. The workflow publishes only on matching version tag pushes. Keep write permission scoped to the release job.
