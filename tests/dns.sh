@@ -1,15 +1,23 @@
 #!/bin/sh
 # Exercise the SukiSU scripts in a temporary module with a simulated firewall.
 set -eu
+# Keep child launchers under the same shell when run by BusyBox ash.
+run_script() {
+    case "$(readlink "/proc/$$/exe" 2>/dev/null || :)" in
+        *busybox*) busybox sh "$@" ;;
+        *) sh "$@" ;;
+    esac
+}
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/k60e-dns.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/module"
 cp module/*.sh module/module.prop "$tmp/module/"
 cd "$tmp/module"
-sed -e 's|/system/bin/iptables |fake_nat |g' -e 's|/system/bin/ip |fake_ip |g' hotspot.sh > lib
+sed -e 's|/system/bin/iptables |fake_nat |g' -e 's|/system/bin/ip |fake_ip |g' -e 's|/sys/class/net/|./net/|' hotspot.sh > lib
 mv lib hotspot.sh
-sed 's|/sys/class/net/|./net/|' service.sh > runner
+touch fake_ip fake_nat
+chmod 755 fake_ip fake_nat
 if grep -E '/system/bin/(ip|iptables)' hotspot.sh; then exit 1; fi
 mkdir -p net/ap0
 cat > hotspot-saver <<'STUB'
@@ -20,7 +28,12 @@ chmod 755 hotspot-saver
 cat >> hotspot.sh <<'MOCK'
 fail() { echo "FAIL: $*" >&2; exit 1; }
 getprop() { echo "${vendor:-rembrandt}"; }
-dns_tools_available() { return 0; }
+retry_wait() {
+    [ "$1" = 1 ] || fail "unexpected retry delay"
+    echo retry >> waits
+    if [ -e transient ]; then rm -f transient locked; fi
+}
+sleep() { retry_wait "$@"; }
 fake_ip() {
     [ "$*" = '-4 addr show dev ap0' ] || return 1
     echo "31: ap0: <BROADCAST,MULTICAST,$flags> mtu 1500 state UNKNOWN"
@@ -29,27 +42,41 @@ fake_ip() {
 fake_nat() {
     [ "$1 $2 $3 $4" = "-w 3 -t nat" ] || fail "wrong table"
     shift 4
+    if [ "$1" = -S ]; then
+        [ "$#" = 1 ] || fail "unexpected listing"
+        echo read >> reads
+        [ ! -e locked ] || return 4
+        [ ! -e malformed ] || return 0
+        echo "-P PREROUTING ACCEPT"
+        [ ! -e denied ] || return 1
+        [ ! -e unexpected ] || return 3
+        if [ -f "$CHAIN" ]; then echo "-N $CHAIN"; fi
+        sed 's/^/-A PREROUTING /' PREROUTING
+        if [ -f "$CHAIN" ]; then
+            sed -e "s/^/-A $CHAIN /" -e 's/-p udp /-p udp -m udp /' -e 's/-p tcp /-p tcp -m tcp /' "$CHAIN"
+        fi
+        return 0
+    fi
     op=$1 name=$2
     shift 2
     case "$name" in PREROUTING|K60E_SAVER_DNS) ;; *) fail "unexpected chain $name" ;; esac
     if [ "$name" = PREROUTING ]; then
         case "$op" in
-            -C|-D|-A) [ "$*" = '-i ap0 -j K60E_SAVER_DNS' ] || fail "unsafe hook" ;;
-            -S) ;;
+            -D|-A) [ "$*" = '-i ap0 -j K60E_SAVER_DNS' ] || fail "unsafe hook" ;;
             *) fail "unsafe shared-chain change" ;;
         esac
     fi
-    case "$op" in -C|-S|-nvxL) ;; *) echo "$op" >> writes ;; esac
+    if [ "$op" != -nvxL ]; then echo "$op" >> writes; fi
     case "$op" in
         -N) [ ! -f "$name" ] || return 1; : > "$name" ;;
-        -S) if [ -e locked ] && [ "$name" = "$CHAIN" ]; then return 4; fi
-            [ -f "$name" ] ;;
         -F) ! grep -q K60E_SAVER_DNS PREROUTING || fail "flush before detach"
+            [ ! -e deny_flush ] || return 1
             : > "$name" ;;
         -X) [ ! -s "$name" ] && rm "$name" ;;
-        -C) [ ! -e hook_locked ] || return 4
-            grep -Fqx -- "$*" "$name" ;;
-        -D) grep -Fvx -- "$*" "$name" > pending || :; mv pending "$name" ;;
+        -D) [ ! -e hook_locked ] || return 4
+            awk -v exact="$*" '!removed && $0 == exact { removed=1; next } { print }
+                END { if (!removed) exit 1 }' "$name" > pending || return 1
+            mv pending "$name" ;;
         -A) case "$*" in *'-p tcp '*) [ ! -e deny_tcp ] || return 1 ;; esac
             if [ "$name" = PREROUTING ]; then check_rules; fi
             echo "$*" >> "$name" ;;
@@ -100,21 +127,94 @@ for lock in locked hook_locked; do
 done
 echo "PASS: gateway parsing, rollback, rule scope, lock failure and repeated setup"
 
+check_action() {
+    : > writes
+    output=$(run_script ./action.sh) || fail "Action failed"
+    [ ! -s writes ] || fail "Action changed NAT"
+    for expected in "CPU status" "$@"; do
+        echo "$output" | grep -Fq "$expected" || fail "missing $expected in $output"
+    done
+}
+
 : > .dns-enabled
-: > writes
-output=$(sh ./action.sh)
-echo "$output" | grep -q 'CPU status' || fail "missing CPU status"
-echo "$output" | grep -q '192.0.2.1:53 -> 1.1.1.1:53' || fail "missing DNS status"
-echo "$output" | grep -q 'udp --dport 53' || fail "missing counters"
-[ ! -s writes ] || fail "Action changed NAT"
-sh ./uninstall.sh
-check_empty
+check_action "preference: on" "192.0.2.1:53 -> 1.1.1.1:53" "udp --dport 53"
+ensure_rules "$addr"
+[ ! -s writes ] || fail "healthy rules replaced"
+echo "unrecognized rule" >> "$CHAIN"
+check_action "fix: Unknown"
+if ensure_rules "$addr"; then fail "unrecognized listing accepted"; fi
+[ ! -s writes ] || fail "unrecognized rules replaced"
+sed -n '1p' "$CHAIN" > first
+mv first "$CHAIN"
+check_action "rules missing"
+ensure_rules "$addr"
+check_active
+for error in locked denied unexpected malformed; do
+    : > "$error"
+    check_action "fix: Unknown"
+    if ensure_rules "$addr"; then fail "unverified rules accepted"; fi
+    [ ! -s writes ] || fail "inspection failure caused repair"
+    rm .dns-enabled
+    check_action "preference: off" "fix: Unknown"
+    if cleanup; then fail "unverified cleanup"; fi
+    [ ! -s writes ] || fail "inspection failure caused cleanup"
+    rm "$error"
+    : > .dns-enabled
+    check_active
+done
+chmod 644 fake_nat
+check_action "iptables unavailable" "fix: Unknown"
+chmod 755 fake_nat
+mkdir "$STANDALONE"
+: > "$STANDALONE/module.prop"
+check_action "Standalone DNS conflict" "preference: on" "Cleanup pending"
+rm "$STANDALONE/module.prop"
+rmdir "$STANDALONE"
 rm .dns-enabled
-echo "PASS: read-only combined Action and uninstall"
+check_action "preference: off" "Cleanup pending" "may still be forwarded"
+echo "-i other -j $CHAIN" >> PREROUTING
+check_action "fix: Unknown"
+if cleanup; then fail "cleaned a chain referenced by another interface"; fi
+[ ! -s writes ] || fail "modified foreign hook"
+sed '$d' PREROUTING > original
+mv original PREROUTING
+hook -A
+: > deny_flush
+if cleanup; then fail "partial cleanup accepted"; fi
+[ "$(grep -c '^-D$' writes)" = 2 ] || fail "duplicate hooks not removed"
+check_action "Partially cleaned" "Existing connections"
+rm deny_flush
+cleanup
+check_empty
+check_action "preference: off" "fix: Off" "Existing connections"
+echo "PASS: read-only Action, all cleanup states, inspection errors and duplicate hooks"
+
+apply_rules "$addr"
+chmod 644 fake_ip
+: > .dns-enabled
+check_action "Android ip unavailable" "Cleanup pending"
+: > locked
+: > reads
+: > waits
+if run_script ./uninstall.sh 2> log; then fail "uninstall ignored persistent lock"; fi
+[ "$(wc -l < reads)" -eq 3 ] && [ "$(wc -l < waits)" -eq 2 ] || fail "uninstall retry bound"
+check_active
+: > transient
+: > waits
+run_script ./uninstall.sh
+[ "$(wc -l < waits)" -eq 1 ] || fail "uninstall retry after success"
+check_empty
+chmod 755 fake_ip
+rm .dns-enabled
+echo "PASS: bounded uninstall retries and cleanup without ip"
 
 cat >> hotspot.sh <<'SIM'
 tick=0
 sleep() {
+    if [ "$1" = 1 ]; then
+        retry_wait "$1"
+        return
+    fi
     tick=$((tick + 1))
     case "$tick" in
         1) check_empty; : > .dns-enabled; : > .paused ;;
@@ -126,15 +226,28 @@ sleep() {
         7) check_active; addr= ;;
         8) check_empty; addr=192.0.2.1 ;;
         9) check_active; echo unrelated > PREROUTING; rm "$CHAIN" ;;
-        19) check_active; rm .dns-enabled ;;
-        20) check_empty; : > .dns-enabled; mkdir "$STANDALONE"; : > "$STANDALONE/module.prop" ;;
-        21) check_empty; : > "$STANDALONE/disable" ;;
-        22) check_active; : > remove ;;
-        23) fail "service ignored removal" ;;
+        19) check_active; : > locked; : > writes; : > reads ;;
+        29) check_active; [ -s reads ] && [ ! -s writes ] || fail "expected only a readiness check"
+            rm locked .dns-enabled; : > hook_locked ;;
+        30) check_active; [ "$1" = 3 ] || fail "cleanup retry interval"; rm hook_locked ;;
+        31) check_empty; [ "$1" = 15 ] || fail "idle interval"; : > .dns-enabled ;;
+        32) check_active; mkdir "$STANDALONE"; : > "$STANDALONE/module.prop" ;;
+        33) check_empty; : > "$STANDALONE/disable" ;;
+        34) check_active; chmod 644 fake_ip ;;
+        35) check_empty; chmod 755 fake_ip ;;
+        36) check_active; : > locked; : > transient; : > waits; : > remove ;;
+        37) fail "service ignored removal" ;;
     esac
 }
 SIM
-if vendor=other sh ./runner; then fail "unsupported device accepted"; fi
-sh ./runner
+if vendor=other run_script ./service.sh; then fail "unsupported device accepted"; fi
+run_script ./service.sh
+[ "$(wc -l < waits)" -eq 1 ] || fail "shutdown retry"
 check_empty
+: > locked
+: > reads
+: > waits
+run_script ./service.sh 2> log || :
+[ "$(wc -l < reads)" -eq 3 ] && [ "$(wc -l < waits)" -eq 2 ] || fail "shutdown retry bound"
+grep -q 'could not verify cleanup' log || fail "missing cleanup warning"
 echo "PASS: opt-in, CPU independence, gateway changes, NAT repair, conflict and removal"

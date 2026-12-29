@@ -14,11 +14,20 @@ case "$1" in
 esac
 EOF
 chmod 755 "$tmp/hotspot-saver"
-sh "$tmp/action.sh" > "$tmp/status"
+# Keep child launchers under the same shell when run by BusyBox ash.
+run_script() {
+    case "$(readlink "/proc/$$/exe" 2>/dev/null || :)" in
+        *busybox*) busybox sh "$@" ;;
+        *) sh "$@" ;;
+    esac
+}
+echo 'firewall_available() { return 1; }' >> "$tmp/hotspot.sh"
+run_script "$tmp/action.sh" > "$tmp/status"
 grep -qx read-only "$tmp/status"
-grep -q "DNS fix: off" "$tmp/status"
+grep -q "DNS preference: off" "$tmp/status"
+grep -q "DNS fix: Unknown" "$tmp/status"
 [ ! -e "$tmp/started" ]
-sh "$tmp/boot-completed.sh"
+run_script "$tmp/boot-completed.sh"
 for _ in 1 2 3 4 5; do
     if [ -e "$tmp/started" ]; then
         echo "PASS: Action and boot launchers"

@@ -26,7 +26,20 @@ On the affected LineageOS 23.2 GSI with Xiaomi's Android 14 vendor base, hotspot
 3. Turn on the hotspot and connect a client using DHCP. Disable the client's mobile data and open <https://example.com>. Reconnect the client if it cached a DNS failure.
 4. Tap **Action** to check the current gateway, forwarding rules and connection counters. The counters track new connections. TCP can stay at zero for UDP-only clients. Restart the hotspot and repeat the checks.
 
-Turn the switch off if your ROM gains a working DNS proxy or you want to stop forwarding. The [DNS service](module/service.sh) checks for a global IPv4 address on an up `ap0` every three seconds while enabled. It removes [its rules](module/hotspot.sh) when the address disappears, the hotspot stops, or the fix or module is disabled. It updates the rules on address changes and checks for missing rules every 30 seconds. Both rules go into `K60E_SAVER_DNS` before the service attaches its `ap0` hook to `PREROUTING`. Cleanup detaches that hook first and never flushes a shared chain.
+Turn the switch off if your ROM gains a working DNS proxy or you want to stop forwarding. The WebUI confirms your saved preference. Tap **Action** to check cleanup separately, even if the switch already shows off.
+
+| Action result | What it means |
+| --- | --- |
+| **Off** | The module's hotspot hook and private chain are both absent. |
+| **Cleanup pending** | The hook is still attached. Client DNS queries may still be forwarded. |
+| **Partially cleaned** | The hook is detached. The private chain remains, but new queries cannot reach it through that hook. |
+| **Unknown** | Action could not verify the firewall state. Check again after a few seconds. |
+
+Existing connections may retain earlier redirects until their mappings expire. The module leaves Android's connection tracking and other modules' rules alone. Action reports a standalone DNS conflict separately, so **Off** only describes this module's rules.
+
+The [DNS service](module/service.sh) checks for a global IPv4 address on an up `ap0` every three seconds while enabled. It updates [its rules](module/hotspot.sh) on address changes and checks for missing rules every 30 seconds. It defers repair if inspection fails. Both rules go into `K60E_SAVER_DNS` before the service attaches its `ap0` hook to `PREROUTING`.
+
+Cleanup starts when the hotspot or gateway disappears, the fix or module is disabled, or the standalone module is enabled. It detaches all matching hooks before removing the private chain. Cleanup only needs `iptables` and can proceed without `ip`. The running loop waits three seconds between failed attempts and returns to 15-second polling after verified opt-out cleanup. On shutdown and uninstall, each script makes up to three attempts with a one-second pause between them.
 
 ## Update in SukiSU Manager
 

@@ -1,8 +1,10 @@
 # K60E Hotspot Saver
 
-The WebUI distinguishes the user's choices for the hotspot saver and DNS fix from the effects currently visible on the phone.
+K60E Hotspot Saver distinguishes the user's choices for the hotspot saver and DNS fix from the effects currently visible on the phone.
 
 ## Language
+
+### WebUI settings
 
 **Confirmed setting**
 
@@ -21,3 +23,41 @@ _Avoid_ “Confirmed change”, “active change”
 A request to change the hotspot saver or DNS fix whose outcome remains unknown after the WebUI tried to verify it. The last **Confirmed setting** may now be out of date.
 
 _Avoid_ “Failed change”, “pending change”
+
+### DNS cleanup
+
+**DNS opt-out**
+
+The saved choice to turn off the hotspot DNS fix. Cleanup may still be in progress after the WebUI confirms this choice.
+
+_Avoid_ “Cleanup complete”
+
+**Standalone DNS conflict**
+
+The standalone hotspot DNS fix is enabled, so Hotspot Saver must withdraw its own forwarding rules. The conflict is independent of the saved DNS preference and the progress of cleanup.
+
+_Avoid_ “DNS opt-out”, “standalone forwarding confirmed”
+
+**Off**
+
+Hotspot Saver's DNS hook and private firewall chain are both confirmed absent. Existing connections may retain earlier redirects until their mappings expire.
+
+_Avoid_ “All DNS forwarding stopped”
+
+**Cleanup pending**
+
+Hotspot Saver's DNS hook is still attached when its forwarding should have stopped, such as after **DNS opt-out** or during a **Standalone DNS conflict**. New client DNS queries may still be forwarded.
+
+_Avoid_ “Forwarding confirmed”
+
+**Partially cleaned**
+
+The module's hotspot DNS hook is detached, but its private firewall chain remains. New queries can no longer reach the chain through that hook.
+
+_Avoid_ “Cleanup complete”
+
+**Unknown**
+
+There is insufficient evidence to determine the module's DNS cleanup state.
+
+_Avoid_ “Off”, “rules missing”

@@ -23,6 +23,8 @@ for file in module/*.sh tests/*.sh; do sh -n "$file" || exit 1; done
 shellcheck -s sh -x -P module module/*.sh tests/*.sh
 sh tests/power.sh
 busybox sh tests/power.sh
+sh tests/dns.sh
+busybox sh tests/dns.sh
 cargo run --locked -p packager
 (cd dist && sha256sum -c -- *.sha256)
 actionlint .github/workflows/module.yml
