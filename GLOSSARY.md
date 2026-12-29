@@ -24,6 +24,44 @@ A request to change the hotspot saver or DNS fix whose outcome remains unknown a
 
 _Avoid_ “Failed change”, “pending change”
 
+### CPU policy states
+
+**Capped**
+
+The current CPU limit matches the hotspot target and Hotspot Saver has a valid saved maximum for this policy from the current boot.
+
+_Avoid_ “At target” as proof of ownership
+
+**Stricter limit**
+
+The current CPU limit is below the hotspot target and Hotspot Saver still has a valid saved maximum. The lower limit takes priority.
+
+_Avoid_ “Thermal throttling” when the cause is unknown
+
+**Superseded**
+
+The current CPU limit is above the hotspot target while a valid saved maximum remains. Hotspot Saver leaves the higher limit in place during restoration.
+
+_Avoid_ “Restored”
+
+**Unowned**
+
+The saved maximum is missing, invalid or from an earlier boot. A current limit that matches the hotspot target is still **Unowned** in these cases.
+
+_Avoid_ “Unrestricted”
+
+**Unavailable**
+
+Hotspot Saver cannot verify the current CPU limit or its ownership. A readable limit can still have **Unavailable** ownership when the saved record exists but cannot be read.
+
+_Avoid_ “Unowned”
+
+**Pending restoration**
+
+The saver should release a policy that is still **Capped** or under a **Stricter limit**, for example when the saver is paused or the hotspot is down or unreadable. Restoration can remain pending while the monitor is offline and unable to retry.
+
+_Avoid_ “Pending change”, “actively restoring”
+
 ### DNS cleanup
 
 **DNS opt-out**

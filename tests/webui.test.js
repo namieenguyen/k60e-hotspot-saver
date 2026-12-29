@@ -25,10 +25,18 @@ function webui() {
     };
   }
   const elements = {};
+  const rows = ["policy0", "policy4", "policy7"].map((policy) => ({
+    dataset: { policy },
+    detail: element(),
+    frequency: element(),
+    querySelector(selector) {
+      return { ".policy-detail": this.detail, ".frequency": this.frequency }[selector];
+    },
+  }));
   const document = {
     ...element(),
     getElementById(id) { return elements[id] ??= element(); },
-    querySelectorAll() { return []; },
+    querySelectorAll(selector) { return selector === "[data-policy]" ? rows : []; },
   };
   let poll;
   let timeout;
@@ -52,7 +60,7 @@ function webui() {
   }
 
   return {
-    ...elements, poll, resume: document.resume, finish,
+    ...elements, rows, poll, resume: document.resume, finish,
     read: (values = {}) => finish("webui-status", JSON.stringify({ ...status, ...values })),
     idle() { assert.deepEqual(commands, []); },
     locked(expected) {
@@ -213,4 +221,99 @@ test("a status without DNS support still allows saver changes", async () => {
   ui.idle();
   assert.equal(ui.dns.disabled, true);
   assert.equal(ui.saver["aria-checked"], "false");
+});
+
+const capped = { name: "policy0", max_khz: 1500000, target_khz: 1500000, capped: true,
+  state: "capped", saved_max_khz: 2000000, restore_pending: false };
+const stricter = { name: "policy4", max_khz: 1600000, target_khz: 1800000, capped: false,
+  state: "stricter_limit", saved_max_khz: 3000000, restore_pending: false };
+const superseded = { name: "policy7", max_khz: 2400000, target_khz: 1900000, capped: false,
+  state: "superseded", saved_max_khz: 3100000, restore_pending: false };
+
+test("mixed CPU states highlight only the owned cap and announce current limits", async () => {
+  const ui = webui();
+  await ui.read({ hotspot: "up", policies: [superseded, capped, stricter] });
+  assert.equal(ui["status-title"].textContent, "Hotspot caps active");
+  assert.equal(ui["status-detail"].textContent, "1 policy capped · 1 stricter limit · 1 superseded");
+  for (const [i, label, ghz] of [[0, "Capped", "1.50"], [1, "Stricter limit", "1.60"], [2, "Superseded", "2.40"]]) {
+    const row = ui.rows[i];
+    assert.equal(row.dataset.capped, String(i === 0));
+    assert.equal(row.detail.textContent, `${row.dataset.policy} · ${label}`);
+    assert.equal(row.frequency.textContent, `${ghz} GHz`);
+    assert.equal(row.frequency["aria-label"], `Current limit ${ghz} GHz`);
+  }
+});
+
+test("a stricter limit stays visible through pause and recovery", async () => {
+  const ui = webui();
+  const waiting = { ...stricter, restore_pending: true };
+  await ui.read({ enabled: false, hotspot: "up", policies: [waiting] });
+  assert.equal(ui["status-title"].textContent, "Hotspot saver is paused");
+  assert.match(ui["status-detail"].textContent, /Waiting to restore 1 CPU policy.*stricter limit/i);
+  assert.equal(ui.rows[1].dataset.capped, "false");
+  ui.poll();
+  await ui.read({ policies: [waiting, { ...capped, restore_pending: true }, superseded] });
+  assert.match(ui["status-detail"].textContent, /restore 2 CPU policies/);
+  ui.poll();
+  await ui.read({ policies: [{ ...stricter, state: "unowned", max_khz: 3000000, saved_max_khz: null }] });
+  assert.doesNotMatch(ui["status-detail"].textContent, /restor/i);
+  assert.equal(ui.rows[1].detail.textContent, "policy4 · Unowned");
+  assert.equal(ui.rows[1].frequency.textContent, "3.00 GHz");
+});
+
+test("offline and disabled states explain why restoration cannot retry", async () => {
+  const ui = webui();
+  const policies = [{ ...stricter, restore_pending: true }];
+  await ui.read({ policies, running: false, enabled: false });
+  assert.match(ui["status-detail"].textContent, /pending.*offline.*retries unavailable/i);
+  ui.poll();
+  await ui.read({ policies, running: false });
+  assert.equal(ui["status-title"].textContent, "Monitor is offline");
+  assert.match(ui["status-detail"].textContent, /pending.*retries unavailable/i);
+  ui.poll();
+  await ui.read({ policies, module_enabled: false });
+  assert.equal(ui["status-title"].textContent, "Module disabled");
+  assert.match(ui["status-detail"].textContent, /pending.*retries unavailable/i);
+  ui.poll();
+  await ui.read({ policies, hotspot: "unavailable" });
+  assert.equal(ui["status-title"].textContent, "Hotspot state unavailable");
+  assert.match(ui["status-detail"].textContent, /restore 1 CPU policy/);
+});
+
+test("unverified ownership preserves readable limits and never highlights a coincident target", async () => {
+  const ui = webui();
+  const policies = [
+    { ...capped, capped: false, state: "unowned", saved_max_khz: null },
+    { ...stricter, state: "unavailable", saved_max_khz: null },
+    { ...superseded, state: "unavailable", max_khz: null, saved_max_khz: null },
+  ];
+  await ui.read({ hotspot: "up", policies });
+  assert.equal(ui["status-card"].dataset.active, "false");
+  assert.equal(ui.rows[0].dataset.capped, "false");
+  assert.equal(ui.rows[0].detail.textContent, "policy0 · Unowned");
+  assert.equal(ui.rows[1].detail.textContent, "policy4 · Unavailable");
+  assert.equal(ui.rows[1].frequency.textContent, "1.60 GHz");
+  assert.equal(ui.rows[2].frequency.textContent, "—");
+  assert.equal(ui.rows[2].frequency["aria-label"], "Current limit unavailable");
+  assert.match(ui["status-detail"].textContent, /2 unavailable/);
+  ui.poll();
+  await ui.read({ hotspot: "up", policies: policies.slice(1) });
+  assert.equal(ui["status-label"].textContent, "Unavailable");
+  assert.equal(ui.rows[1].frequency.textContent, "1.60 GHz");
+});
+
+test("legacy policies still show targets and pending caps without guessing ownership", async () => {
+  const ui = webui();
+  const policies = [
+    { name: "policy0", target_khz: 1500000, max_khz: 1500000, capped: true },
+    { name: "policy4", target_khz: 1800000, max_khz: 1600000, capped: false },
+  ];
+  await ui.read({ policies });
+  assert.match(ui["status-detail"].textContent, /restore 1 CPU policy/);
+  assert.equal(ui.rows[0].dataset.capped, "true");
+  assert.equal(ui.rows[1].detail.textContent, "policy4 · Target 1.80 GHz");
+  ui.poll();
+  await ui.read({ hotspot: "up", policies });
+  assert.equal(ui["status-title"].textContent, "Hotspot caps active");
+  assert.doesNotMatch(ui["status-detail"].textContent, /stricter|unowned/i);
 });

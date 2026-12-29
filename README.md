@@ -55,6 +55,18 @@ The switches show saved preferences. CPU limits and DNS forwarding can take anot
 
 Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. The **CPU undervolt** card reports **No offset applied** because the module only sets CPU frequency limits.
 
+The WebUI shows the current maximum for each CPU policy. Only **Capped** rows are highlighted. Tap **Action** to see the target and any verified saved maximum in kHz.
+
+| Policy state | Meaning |
+| --- | --- |
+| **Capped** | The limit matches the target and the saver has a valid saved maximum from this boot. |
+| **Stricter limit** | The current limit is lower than the target. The saver keeps the saved maximum and leaves the lower limit alone. |
+| **Superseded** | The current limit is higher than the target. On restoration the saver discards its saved record without changing that limit. |
+| **Unowned** | The record is missing, invalid or from an earlier boot. A matching frequency alone cannot establish ownership. |
+| **Unavailable** | The limit or ownership could not be verified. A readable current limit stays visible. |
+
+When the saver is paused, the hotspot is down or unreadable, or the module is disabled, **Capped** and **Stricter limit** policies count toward pending restoration. The monitor retries every 15 seconds while running and enabled. If the monitor is offline or the module is disabled, the status explains that automatic retries are unavailable. Confirming a switch change and restoring CPU limits can happen at different times.
+
 The WebUI uses locally bundled [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) under the [Apache 2.0 license](module/webroot/material-symbols-LICENSE.txt).
 
 Action is read-only. It shows the hotspot state, current and target limits, any saved maximum, DNS fix status, and battery temperature and charge level when available. You can run the same check over ADB from a computer with USB debugging enabled and root access granted to the ADB shell.
@@ -71,11 +83,11 @@ SukiSU starts the Rust monitor after boot. A file lock allows one monitor per mo
 
 The stock maxima are approximate readings from the test device. The table uses GHz for both columns. CPUFreq takes values in kHz, so the module writes a 1.5 GHz cap as `1500000`.
 
-| CPU policy | Cores | Stock maximum | Hotspot cap |
+| CPU policy | WebUI core group | Stock maximum | Hotspot cap |
 | --- | --- | ---: | ---: |
-| `policy0` | 0–3 | 2.0 GHz | 1.5 GHz |
-| `policy4` | 4–6 | 3.0 GHz | 1.8 GHz |
-| `policy7` | 7 | 3.1 GHz | 1.9 GHz |
+| `policy0` | Efficiency cores (0–3) | 2.0 GHz | 1.5 GHz |
+| `policy4` | Performance cores (4–6) | 3.0 GHz | 1.8 GHz |
+| `policy7` | Prime core (7) | 3.1 GHz | 1.9 GHz |
 
 1. **Apply the caps.** On each active poll, the monitor checks each policy independently. It requires `mtk-cpufreq-hw`, a current maximum equal to the hardware maximum, and a cap listed in `scaling_available_frequencies` that is below that maximum and at or above `scaling_min_freq`. A reset to the hardware maximum makes the policy eligible again on the next poll.
 2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap.
@@ -87,7 +99,7 @@ The CPU saver uses stock frequency steps and writes only `scaling_max_freq`. The
 
 - **CPU tuners, performance profiles, and battery savers** can write the same CPUFreq limits. Hotspot Saver leaves limits below the hardware maximum in place. A minimum above the target also prevents the cap. The MediaTek Power HAL can briefly reset the caps to the hardware maximum between polls.
 - **Tuners that set the same cap** are harder to distinguish. If a second tuner sets the same value, Hotspot Saver can interpret it as its own cap and restore the saved maximum when the hotspot turns off. Use one module to manage CPU frequency limits during tethering.
-- **Hotspot or Wi-Fi modules** can affect detection if they bring `ap0` up for another purpose or move tethering to a different interface. To check the interface when Action reports `down or unavailable`, run `adb shell ip link show ap0`.
+- **Hotspot or Wi-Fi modules** can affect detection if they bring `ap0` up for another purpose or move tethering to a different interface. To check the interface when Action reports `down` or `unavailable`, run `adb shell ip link show ap0`.
 
 ## Build
 

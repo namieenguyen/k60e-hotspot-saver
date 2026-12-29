@@ -142,34 +142,45 @@ impl Device {
         }
     }
 
+    fn session(&self, enabled: bool) -> Session {
+        Session {
+            enabled,
+            module_enabled: self.enabled(),
+            running: self.monitor_running(),
+            hotspot: self.hotspot_state(),
+        }
+    }
+
     pub fn webui_status(&self, mut out: impl Write) -> io::Result<()> {
-        let hotspot = match self.hotspot_state() {
-            Some(true) => "up",
-            Some(false) => "down",
-            None => "unavailable",
-        };
-        let enabled = self.saver_enabled()?;
+        let session = self.session(self.saver_enabled()?);
         let dns_enabled = self.module.join(".dns-enabled").try_exists()?;
-        let module_enabled = self.enabled();
-        let running = self.monitor_running();
         write!(
             out,
-            "{{\"enabled\":{enabled},\"module_enabled\":{module_enabled},\"running\":{running},\
-             \"hotspot\":\"{hotspot}\",\"policies\":["
+            "{{\"enabled\":{},\"module_enabled\":{},\"running\":{},\
+             \"hotspot\":\"{}\",\"policies\":[",
+            session.enabled,
+            session.module_enabled,
+            session.running,
+            session.hotspot_label()
         )?;
         for (index, policy) in self.policies().enumerate() {
             if index != 0 {
                 write!(out, ",")?;
             }
-            let name = policy.name;
-            let target = policy.target;
-            write!(out, "{{\"name\":\"{name}\",\"target_khz\":{target},")?;
-            if let Ok((max, hardware)) = policy.limits() {
-                let capped = max == target && policy.owned(hardware).unwrap_or(false);
-                write!(out, "\"max_khz\":{max},\"capped\":{capped}}}")?;
-            } else {
-                write!(out, "\"max_khz\":null,\"capped\":false}}")?;
-            }
+            let (max, state) = policy.observation();
+            let number = |khz: Option<u32>| khz.map_or_else(|| "null".into(), |n| n.to_string());
+            write!(
+                out,
+                "{{\"name\":\"{}\",\"target_khz\":{},\"max_khz\":{},\"capped\":{},\
+                 \"state\":\"{}\",\"saved_max_khz\":{},\"restore_pending\":{}}}",
+                policy.name,
+                policy.target,
+                number(max),
+                matches!(state, PolicyState::Capped(_)),
+                state.key(),
+                number(state.saved_max()),
+                session.restore_pending(state)
+            )?;
         }
         writeln!(
             out,
@@ -178,26 +189,33 @@ impl Device {
     }
 
     pub fn status(&self, mut out: impl Write) -> io::Result<()> {
-        let ap = if self.hotspot_up() {
-            "up"
-        } else {
-            "down or unavailable"
-        };
-        writeln!(out, "Hotspot interface ap0 is {ap}")?;
+        let session = self.session(self.saver_enabled().unwrap_or(false));
+        writeln!(out, "Hotspot interface ap0 is {}", session.hotspot_label())?;
+        let mut pending = false;
         for policy in self.policies() {
-            let name = policy.name;
-            let target = policy.target;
-            let Ok((max, hardware)) = policy.limits() else {
-                writeln!(out, "{name} unavailable or unsupported")?;
-                continue;
-            };
-            let status = if policy.owned(hardware).unwrap_or(false) {
-                let capped = if max == target { "capped, " } else { "" };
-                format!("{capped}saved {hardware}")
-            } else {
-                "no saved limit".into()
-            };
-            writeln!(out, "{name} max {max} kHz (target {target}, {status})")?;
+            let (max, state) = policy.observation();
+            let max = max.map_or_else(|| "unavailable".into(), |n| format!("{n} kHz"));
+            let label = state.key().replace('_', " ");
+            write!(
+                out,
+                "{} max {max} (target {}, {label}",
+                policy.name, policy.target
+            )?;
+            if let Some(saved) = state.saved_max() {
+                write!(out, ", saved {saved}")?;
+            } else if matches!(state, PolicyState::Unowned) {
+                write!(out, ", no saved limit")?;
+            }
+            if session.restore_pending(state) {
+                pending = true;
+                write!(out, ", restore pending")?;
+            }
+            writeln!(out, ")")?;
+        }
+        if pending && !session.module_enabled {
+            writeln!(out, "Module disabled. Automatic retries unavailable.")?;
+        } else if pending && !session.running {
+            writeln!(out, "Monitor offline. Automatic retries unavailable.")?;
         }
         let battery = self.root.join("sys/class/power_supply/battery");
         if let Ok(temp) = fs::read_to_string(battery.join("temp"))
@@ -211,6 +229,63 @@ impl Device {
             writeln!(out, "Battery level {level}%")?;
         }
         Ok(())
+    }
+}
+
+struct Session {
+    enabled: bool,
+    module_enabled: bool,
+    running: bool,
+    hotspot: Option<bool>,
+}
+
+impl Session {
+    fn hotspot_label(&self) -> &'static str {
+        match self.hotspot {
+            Some(true) => "up",
+            Some(false) => "down",
+            None => "unavailable",
+        }
+    }
+
+    fn restore_pending(&self, state: PolicyState) -> bool {
+        // Monitor presence determines whether retries can run, not whether
+        // a saved limit still needs restoration.
+        !(self.module_enabled && self.enabled && self.hotspot == Some(true))
+            && matches!(
+                state,
+                PolicyState::Capped(_) | PolicyState::StricterLimit(_)
+            )
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PolicyState {
+    Capped(u32),
+    StricterLimit(u32),
+    Superseded(u32),
+    Unowned,
+    Unavailable,
+}
+
+impl PolicyState {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Capped(_) => "capped",
+            Self::StricterLimit(_) => "stricter_limit",
+            Self::Superseded(_) => "superseded",
+            Self::Unowned => "unowned",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    fn saved_max(self) -> Option<u32> {
+        match self {
+            Self::Capped(saved) | Self::StricterLimit(saved) | Self::Superseded(saved) => {
+                Some(saved)
+            }
+            Self::Unowned | Self::Unavailable => None,
+        }
     }
 }
 
@@ -233,14 +308,15 @@ impl Policy<'_> {
             .ok_or_else(|| io::Error::other(format!("invalid {file}")))
     }
 
-    fn limits(&self) -> io::Result<(u32, u32)> {
+    fn current_max(&self) -> io::Result<u32> {
         if fs::read_to_string(self.dir.join("scaling_driver"))?.trim() != "mtk-cpufreq-hw" {
             return Err(io::Error::other("unsupported driver"));
         }
-        Ok((
-            self.frequency("scaling_max_freq")?,
-            self.frequency("cpuinfo_max_freq")?,
-        ))
+        self.frequency("scaling_max_freq")
+    }
+
+    fn limits(&self) -> io::Result<(u32, u32)> {
+        Ok((self.current_max()?, self.frequency("cpuinfo_max_freq")?))
     }
 
     // Keep the original module's record format. Only an unrestricted policy
@@ -249,9 +325,31 @@ impl Policy<'_> {
         format!("{} {hardware} {}\n", self.boot, self.target)
     }
 
-    fn owned(&self, hardware: u32) -> io::Result<bool> {
-        Ok(hardware > self.target
-            && fs::read(self.record.as_path())? == self.snapshot(hardware).as_bytes())
+    fn classify(&self, max: u32, hardware: u32) -> io::Result<PolicyState> {
+        if hardware <= self.target || fs::read(&self.record)? != self.snapshot(hardware).as_bytes()
+        {
+            return Ok(PolicyState::Unowned);
+        }
+        Ok(match max.cmp(&self.target) {
+            std::cmp::Ordering::Equal => PolicyState::Capped(hardware),
+            std::cmp::Ordering::Less => PolicyState::StricterLimit(hardware),
+            std::cmp::Ordering::Greater => PolicyState::Superseded(hardware),
+        })
+    }
+
+    fn observation(&self) -> (Option<u32>, PolicyState) {
+        let Ok(max) = self.current_max() else {
+            return (None, PolicyState::Unavailable);
+        };
+        let Ok(hardware) = self.frequency("cpuinfo_max_freq") else {
+            return (Some(max), PolicyState::Unavailable);
+        };
+        let state = match self.classify(max, hardware) {
+            Ok(state) => state,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => PolicyState::Unowned,
+            Err(_) => PolicyState::Unavailable,
+        };
+        (Some(max), state)
     }
 
     fn write_max(&self, khz: u32) -> io::Result<()> {
@@ -299,13 +397,10 @@ impl Policy<'_> {
             return Ok(());
         }
         let (max, hardware) = self.limits()?;
-        if self.owned(hardware)? {
-            if max < self.target {
-                return Ok(());
-            }
-            if max == self.target {
-                self.write_max(hardware)?;
-            }
+        match self.classify(max, hardware)? {
+            PolicyState::Capped(saved) => self.write_max(saved)?,
+            PolicyState::StricterLimit(_) | PolicyState::Unavailable => return Ok(()),
+            PolicyState::Superseded(_) | PolicyState::Unowned => {}
         }
         fs::remove_file(&self.record)
     }

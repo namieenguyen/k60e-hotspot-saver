@@ -62,37 +62,75 @@ function exec(command) {
   });
 }
 
+const policyLabels = {
+  capped: "Capped",
+  stricter_limit: "Stricter limit",
+  superseded: "Superseded",
+  unowned: "Unowned",
+  unavailable: "Unavailable",
+};
+
+function policyState(policy) {
+  if (!Number.isInteger(policy?.max_khz)) return "unavailable";
+  // Older reports only identified owned caps. A lower limit alone proves nothing.
+  if (policy.state === undefined) return policy.capped ? "capped" : null;
+  return Object.hasOwn(policyLabels, policy.state) ? policy.state : "unavailable";
+}
+
+function restorationDetail(state) {
+  const releasing = !state.module_enabled || !state.enabled || state.hotspot !== "up";
+  const pending = state.policies.filter((policy) =>
+    policy.restore_pending ?? (releasing && policyState(policy) === "capped")
+  );
+  if (!pending.length) return "";
+  const count = pending.length === 1 ? "1 CPU policy" : `${pending.length} CPU policies`;
+  if (!state.module_enabled || !state.running) {
+    const showOffline = state.module_enabled && (!state.enabled || state.hotspot === "unavailable");
+    const reason = showOffline ? "Monitor offline. " : "";
+    return `Restoration pending for ${count}. ${reason}Automatic retries unavailable.`;
+  }
+  const stricter = pending.some((policy) => policy.state === "stricter_limit");
+  return `Waiting to restore ${count}${stricter ? " · Stricter limit active" : ""}`;
+}
+
 function describeStatus(state) {
   if (!state) {
     const detail = hasBridge() ? "Could not read the module status. Try refreshing." : "Open this WebUI from SukiSU Manager.";
     return ["Unavailable", "Status unavailable", detail];
   }
-  const capped = state.policies.filter((policy) => policy.capped).length;
+  const restore = restorationDetail(state);
   if (!state.module_enabled) {
-    return ["Disabled", "Module disabled", "Enable the module in SukiSU Manager."];
+    return ["Disabled", "Module disabled", restore || "Enable the module in SukiSU Manager."];
   }
   if (!state.enabled) {
-    const detail = capped ? "Waiting for the CPU limits to restore." : "Turn on the saver to apply caps during tethering.";
-    return ["Paused", "Hotspot saver is paused", detail];
-  }
-  if (!state.running) {
-    return ["Unavailable", "Monitor is offline", "The saver monitor starts when the phone boots."];
+    return ["Paused", "Hotspot saver is paused", restore || "Turn on the saver to apply caps during tethering."];
   }
   if (state.hotspot === "unavailable") {
-    return ["Unavailable", "Hotspot state unavailable", "The ap0 interface could not be read."];
+    return ["Unavailable", "Hotspot state unavailable", restore || "The ap0 interface could not be read."];
+  }
+  if (!state.running) {
+    return ["Unavailable", "Monitor is offline", restore || "The saver monitor starts when the phone boots."];
   }
   if (state.hotspot === "down") {
-    const detail = capped ? "Hotspot is off · Restoring CPU limits" : "Caps apply when the hotspot turns on.";
-    return ["Waiting", "Waiting for hotspot", detail];
+    return ["Waiting", "Waiting for hotspot", restore || "Caps apply when the hotspot turns on."];
   }
-  if (capped === 0) {
-    if (state.policies.every((policy) => policy.max_khz === null)) {
-      return ["Unavailable", "CPU limits unavailable", "The CPU policy limits could not be read."];
-    }
-    return ["Inactive", "Hotspot caps inactive", "Hotspot is on · 0 CPU policies capped"];
+
+  const states = state.policies.map(policyState);
+  const count = (key) => states.filter((value) => value === key).length;
+  const capped = count("capped");
+  const stricter = count("stricter_limit");
+  if (count("unavailable") === states.length) {
+    return ["Unavailable", "CPU policy status unavailable", "The limits or saved records could not be verified."];
   }
-  const policies = capped === 1 ? "1 CPU policy" : `${capped} CPU policies`;
-  return ["Working", "Hotspot caps active", `Hotspot is on · ${policies} capped`];
+  const parts = [];
+  if (capped) parts.push(`${capped} ${capped === 1 ? "policy" : "policies"} capped`);
+  if (stricter) parts.push(`${stricter} stricter ${stricter === 1 ? "limit" : "limits"}`);
+  for (const key of ["superseded", "unowned", "unavailable"]) {
+    const total = count(key);
+    if (total) parts.push(`${total} ${key}`);
+  }
+  const detail = parts.join(" · ") || "Hotspot is on · 0 CPU policies capped";
+  return capped ? ["Working", "Hotspot caps active", detail] : ["Inactive", "Hotspot caps inactive", detail];
 }
 
 function setText(element, value) {
@@ -120,12 +158,14 @@ function render({ confirmed, available, pending, message }) {
   setText(dnsStatus, state?.module_enabled && state.dns_enabled ? "Tap Action in SukiSU to check forwarding." : "");
   for (const row of rows) {
     const policy = state?.policies.find((item) => item.name === row.name);
-    row.element.dataset.capped = String(Boolean(policy?.capped));
+    const ownership = policyState(policy);
+    row.element.dataset.capped = String(ownership === "capped");
     if (Number.isInteger(policy?.max_khz)) {
       const current = ghz(policy.max_khz);
       setText(row.frequency, current);
       row.frequency.setAttribute("aria-label", `Current limit ${current}`);
-      setText(row.detail, policy.capped ? row.name : `${row.name} · Target ${ghz(policy.target_khz)}`);
+      const label = policyLabels[ownership] ?? `Target ${ghz(policy.target_khz)}`;
+      setText(row.detail, `${row.name} · ${label}`);
     } else {
       setText(row.frequency, "—");
       row.frequency.setAttribute("aria-label", "Current limit unavailable");
