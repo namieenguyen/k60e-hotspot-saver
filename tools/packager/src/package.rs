@@ -106,7 +106,8 @@ mod tests {
             let mut entry = package.by_index(index).unwrap();
             assert_eq!(entry.name().unwrap(), *name);
             let mode = match *name {
-                "customize.sh" | "boot-completed.sh" | "action.sh" | BINARY => 0o100755,
+                "customize.sh" | "boot-completed.sh" | "action.sh" | "hotspot.sh"
+                | "service.sh" | "uninstall.sh" | BINARY => 0o100755,
                 _ => 0o100644,
             };
             assert_eq!(entry.unix_mode(), Some(mode));

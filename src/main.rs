@@ -19,6 +19,8 @@ fn main() -> io::Result<()> {
         (Some("webui-status"), None, None) => device.webui_status(io::stdout().lock()),
         (Some("saver"), Some("on"), None) => device.set_saver(true),
         (Some("saver"), Some("off"), None) => device.set_saver(false),
+        (Some("dns"), Some("on"), None) => device.set_dns(true),
+        (Some("dns"), Some("off"), None) => device.set_dns(false),
         (Some("monitor"), None, None) => {
             let vendor = Command::new("/system/bin/getprop")
                 .arg("ro.product.vendor.device")
@@ -37,7 +39,7 @@ fn main() -> io::Result<()> {
             monitor(&device, &stop, thread::sleep)
         }
         _ => Err(io::Error::other(
-            "usage: hotspot-saver status|webui-status|saver on|saver off|monitor",
+            "usage: hotspot-saver status|webui-status|saver on|saver off|dns on|dns off|monitor",
         )),
     }
 }

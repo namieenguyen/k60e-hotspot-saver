@@ -289,6 +289,36 @@ fn saver_setting_survives_boot_and_respects_manager_disable() {
 }
 
 #[test]
+fn dns_is_opt_in_and_independent_of_cpu_saving() {
+    let f = Fixture::new();
+    let d = f.device();
+    let check = |enabled| {
+        let mut out = Vec::new();
+        f.device().webui_status(&mut out).unwrap();
+        let status = String::from_utf8(out).unwrap();
+        assert!(status.contains(&format!("\"dns_enabled\":{enabled}")));
+        assert_eq!(f.path(".dns-enabled").is_file(), enabled);
+    };
+    check(false);
+    d.set_saver(false).unwrap();
+    d.set_dns(true).unwrap();
+    d.set_dns(true).unwrap();
+    assert!(!d.saver_enabled().unwrap());
+    f.put(BOOT, "next-boot");
+    check(true);
+    d.set_saver(true).unwrap();
+    check(true);
+    d.set_dns(false).unwrap();
+    d.set_dns(false).unwrap();
+    check(false);
+    assert!(d.saver_enabled().unwrap());
+    f.put("disable", "");
+    assert!(d.set_dns(true).is_err());
+    check(false);
+    f.expect(STOCK);
+}
+
+#[test]
 fn webui_status_reports_current_ownership_and_process_without_writes() {
     fn report(device: &Device) -> String {
         let mut out = Vec::new();

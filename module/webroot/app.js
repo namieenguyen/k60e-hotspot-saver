@@ -5,9 +5,13 @@ const commands = {
   status: `${binary} webui-status`,
   enable: `${binary} saver on`,
   disable: `${binary} saver off`,
+  enableDns: `${binary} dns on`,
+  disableDns: `${binary} dns off`,
 };
 const refreshButton = document.getElementById("refresh");
 const saver = document.getElementById("saver");
+const dns = document.getElementById("dns");
+const dnsStatus = document.getElementById("dns-status");
 const notice = document.getElementById("notice");
 const card = document.getElementById("status-card");
 const statusLabel = document.getElementById("status-label");
@@ -105,6 +109,9 @@ function render() {
   setText(statusTitle, title);
   setText(statusDetail, detail);
   saver.setAttribute("aria-checked", String(Boolean(state?.enabled && state.module_enabled)));
+  const dnsEnabled = Boolean(state?.dns_enabled && state.module_enabled);
+  dns.setAttribute("aria-checked", String(dnsEnabled));
+  setText(dnsStatus, dnsEnabled ? "Tap Action in SukiSU to check forwarding." : "");
   for (const row of rows) {
     const policy = state?.policies.find((item) => item.name === row.name);
     row.element.dataset.capped = String(Boolean(policy?.capped));
@@ -128,11 +135,12 @@ async function refresh(settingCommand) {
   busy = true;
   if (settingCommand) {
     saver.disabled = true;
+    dns.disabled = true;
     notice.textContent = "";
     try {
       await exec(settingCommand);
     } catch {
-      notice.textContent = "Could not confirm the saver setting. Check the switch and try again.";
+      notice.textContent = "Could not confirm the setting. Check the switch and try again.";
     }
   }
   try {
@@ -146,6 +154,7 @@ async function refresh(settingCommand) {
     render();
   } finally {
     saver.disabled = !state?.module_enabled;
+    dns.disabled = !state?.module_enabled || typeof state.dns_enabled !== "boolean";
     busy = false;
   }
 }
@@ -153,6 +162,9 @@ async function refresh(settingCommand) {
 refreshButton.addEventListener("click", () => refresh());
 saver.addEventListener("click", () => {
   if (state?.module_enabled) refresh(state.enabled ? commands.disable : commands.enable);
+});
+dns.addEventListener("click", () => {
+  if (state?.module_enabled) refresh(state.dns_enabled ? commands.disableDns : commands.enableDns);
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();

@@ -2,6 +2,8 @@
 
 K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspot is on. It aims to reduce heat and battery drain during tethering. CPU-heavy tasks such as VPN processing may run slower. Power and temperature savings have yet to be measured.
 
+The optional [hotspot DNS fix](#hotspot-dns-fix) helps clients on GSIs where the phone advertises a DNS gateway that never answers. It is **off by default** because it sends those queries to Cloudflare in plaintext.
+
 > **Compatibility:** This module was built for and tested only on the Redmi K60E (`rembrandt`) running LineageOS 23.2 GSI (ARM64 Android 16). The test device used kernel 5.10.226, the `mtk-cpufreq-hw` CPUFreq driver, and `ap0` for the hotspot. Other devices, ROMs, and kernels are untested.
 
 ## Install
@@ -11,7 +13,20 @@ K60E Hotspot Saver is a SukiSU module that caps CPU boost while the Wi-Fi hotspo
 3. Copy the module ZIP to the phone. In SukiSU Manager, open **Modules**, select **Install from storage**, choose the ZIP, and reboot. Use the same steps to install over an earlier version.
 4. Open the module's **WebUI** from **Modules** in SukiSU Manager. Turn on the Wi-Fi hotspot and allow one polling interval (about 15 seconds) for the status to show **Hotspot caps active**. The page shows the current CPU limits and how many caps the saver owns.
 
-The installer checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. [Installer](module/customize.sh)
+The [installer](module/customize.sh) checks the vendor device name, ARM64 ABI, and CPUFreq driver and files for all three policies, then runs the executable in read-only status mode. The DNS fix also needs Android's `/system/bin/ip` and `/system/bin/iptables`. If either is missing, the installer warns you and CPU saving still works.
+
+## Hotspot DNS fix
+
+On the affected LineageOS 23.2 GSI with Xiaomi's Android 14 vendor base, hotspot clients can reach IPv4 addresses but fail to resolve names. The [standalone fix](https://github.com/namieenguyen/k60e-gsi-hotspot-fix) is now included. IPv4 forwarding must already work and the upstream network must allow access to `1.1.1.1` on port 53.
+
+**Privacy.** Cloudflare receives unencrypted DNS queries sent by clients to the current `ap0` IPv4 gateway on UDP or TCP port 53. This includes lookups clients send to the gateway to find an encrypted DNS provider. The phone's Private DNS setting does not protect these queries. Carrier or local names may fail to resolve. The fix leaves the phone's own queries, other DNS destinations, IPv6, DNS over TLS and DNS over HTTPS alone.
+
+1. If you use the standalone **K60E Hotspot DNS Fix**, remove it and reboot. The integrated service skips forwarding while the standalone module is enabled.
+2. In the WebUI, turn on **Fix hotspot DNS**. This setting survives reboot and works even when CPU saving is paused. Allow up to 15 seconds for the service to notice the switch.
+3. Turn on the hotspot and connect a client using DHCP. Disable the client's mobile data and open <https://example.com>. Reconnect the client if it cached a DNS failure.
+4. Tap **Action** to check the current gateway, forwarding rules and connection counters. The counters track new connections. TCP can stay at zero for UDP-only clients. Restart the hotspot and repeat the checks.
+
+Turn the switch off if your ROM gains a working DNS proxy or you want to stop forwarding. The [DNS service](module/service.sh) checks for a global IPv4 address on an up `ap0` every three seconds while enabled. It removes [its rules](module/hotspot.sh) when the address disappears, the hotspot stops, or the fix or module is disabled. It updates the rules on address changes and checks for missing rules every 30 seconds. Both rules go into `K60E_SAVER_DNS` before the service attaches its `ap0` hook to `PREROUTING`. Cleanup detaches that hook first and never flushes a shared chain.
 
 ## Update in SukiSU Manager
 
@@ -25,7 +40,7 @@ Use **Enable hotspot saver** to pause or resume capping. The setting survives re
 
 The WebUI uses locally bundled [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) under the [Apache 2.0 license](module/webroot/material-symbols-LICENSE.txt).
 
-Action is read-only. It shows the hotspot state, current and target limits, any saved maximum, and battery temperature and charge level when available. You can run the same check over ADB from a computer with USB debugging enabled and root access granted to the ADB shell.
+Action is read-only. It shows the hotspot state, current and target limits, any saved maximum, DNS fix status, and battery temperature and charge level when available. You can run the same check over ADB from a computer with USB debugging enabled and root access granted to the ADB shell.
 
 ```sh
 adb shell "su -c 'sh /data/adb/modules/k60e_hotspot_saver/action.sh'"
@@ -49,7 +64,7 @@ The stock maxima are approximate readings from the test device. The table uses G
 2. **Save before writing.** For each eligible policy, the monitor records the original maximum, the cap, and the current boot ID in the module's `.state` directory. It rechecks `scaling_max_freq` before writing the cap.
 3. **Restore when the hotspot goes down or the saver is paused.** The monitor restores a valid saved maximum from the current boot if the current limit still matches its cap. If the current limit is lower, it leaves that limit in place and retries while the hotspot is down or the saver is paused. If the current limit is higher, it drops the saved record and keeps the newer limit. It also attempts restoration on exit when the module is disabled or marked for removal, or when it receives `SIGHUP`, `SIGINT`, or `SIGTERM`. [CPUFreq logic](src/power.rs)
 
-The module uses stock CPU frequency steps and writes only `scaling_max_freq`. The CPU governor can still pick lower speeds, and Android thermal management can still impose stricter limits. CPU voltages and Android networking settings are outside the profile.
+The CPU saver uses stock frequency steps and writes only `scaling_max_freq`. The CPU governor can still pick lower speeds, and Android thermal management can still impose stricter limits. The saver leaves CPU voltages untouched.
 
 ## Possible conflicts with other modules
 
@@ -65,6 +80,7 @@ Install Git and Rust 1.89 or newer through rustup. Run these commands from the r
 rustup target add aarch64-unknown-linux-musl
 cargo test --locked --workspace
 sh tests/power.sh
+sh tests/dns.sh
 cargo run --locked -p packager
 (cd dist && sha256sum -c -- *.sha256)
 ```

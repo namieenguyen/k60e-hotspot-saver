@@ -4,7 +4,7 @@
 set -eu
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/k60e-test.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-cp module/action.sh module/boot-completed.sh "$tmp/"
+cp module/action.sh module/boot-completed.sh module/hotspot.sh "$tmp/"
 cat > "$tmp/hotspot-saver" <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -14,7 +14,9 @@ case "$1" in
 esac
 EOF
 chmod 755 "$tmp/hotspot-saver"
-[ "$(sh "$tmp/action.sh")" = read-only ]
+sh "$tmp/action.sh" > "$tmp/status"
+grep -qx read-only "$tmp/status"
+grep -q "DNS fix: off" "$tmp/status"
 [ ! -e "$tmp/started" ]
 sh "$tmp/boot-completed.sh"
 for _ in 1 2 3 4 5; do

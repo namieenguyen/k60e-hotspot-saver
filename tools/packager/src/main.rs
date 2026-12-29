@@ -13,11 +13,14 @@ use release::Version;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const MODULE_ID: &str = "k60e_hotspot_saver";
-const MODULE_FILES: [&str; 8] = [
+const MODULE_FILES: [&str; 11] = [
     "module.prop",
     "customize.sh",
     "boot-completed.sh",
     "action.sh",
+    "hotspot.sh",
+    "service.sh",
+    "uninstall.sh",
     "webroot/index.html",
     "webroot/style.css",
     "webroot/app.js",

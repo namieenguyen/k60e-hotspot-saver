@@ -41,6 +41,16 @@
           <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
         </button>
       </section>
+      <section class="setting" aria-labelledby="dns-label">
+        <div>
+          <h2 id="dns-label">Fix hotspot DNS</h2>
+          <p id="dns-detail">Send IPv4 DNS queries received at the hotspot gateway to Cloudflare (1.1.1.1) in plaintext.</p>
+          <p id="dns-status"></p>
+        </div>
+        <button class="switch" id="dns" type="button" role="switch" aria-checked="false" aria-labelledby="dns-label" aria-describedby="dns-detail dns-status" disabled>
+          <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
+        </button>
+      </section>
       <p class="notice" id="notice" role="status"></p>
 
       <section class="group" aria-labelledby="caps-label">

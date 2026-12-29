@@ -43,11 +43,19 @@ impl Device {
     }
 
     pub fn set_saver(&self, enabled: bool) -> io::Result<()> {
+        self.set_marker(".paused", !enabled)
+    }
+
+    pub fn set_dns(&self, enabled: bool) -> io::Result<()> {
+        self.set_marker(".dns-enabled", enabled)
+    }
+
+    fn set_marker(&self, name: &str, present: bool) -> io::Result<()> {
         if !self.enabled() {
             return Err(io::Error::other("SukiSU module is disabled or unavailable"));
         }
-        let marker = self.module.join(".paused");
-        if enabled {
+        let marker = self.module.join(name);
+        if !present {
             match fs::remove_file(marker) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 result => result,
@@ -141,6 +149,7 @@ impl Device {
             None => "unavailable",
         };
         let enabled = self.saver_enabled()?;
+        let dns_enabled = self.module.join(".dns-enabled").try_exists()?;
         let module_enabled = self.enabled();
         let running = self.monitor_running();
         write!(
@@ -162,8 +171,10 @@ impl Device {
                 write!(out, "\"max_khz\":null,\"capped\":false}}")?;
             }
         }
-        // The module only changes CPU frequency limits.
-        writeln!(out, "],\"applied_offset_mv\":0}}")
+        writeln!(
+            out,
+            "],\"dns_enabled\":{dns_enabled},\"applied_offset_mv\":0}}"
+        )
     }
 
     pub fn status(&self, mut out: impl Write) -> io::Result<()> {
