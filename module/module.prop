@@ -1,7 +1,7 @@
 id=k60e_hotspot_saver
 name=K60E Hotspot Saver
-version=v1.3.0
-versionCode=10300
+version=v1.3.1
+versionCode=10301
 author=K60E Hotspot Saver contributors
 description=Caps CPU boost while the Redmi K60E hotspot is up. Optional WebUI DNS fix forwards ap0 gateway IPv4 DNS to Cloudflare 1.1.1.1 (plaintext UDP/TCP 53).
 updateJson=https://github.com/namieenguyen/k60e-hotspot-saver/releases/latest/download/update.json

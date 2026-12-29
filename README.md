@@ -36,6 +36,10 @@ The release workflow publishes `update.json` with the packaged `versionCode` and
 
 ## WebUI and status
 
+You can tap either switch during a status refresh. Both switches lock while the WebUI checks your change and keep their last confirmed positions. If the module is disabled or the refresh fails before the change starts, the WebUI cancels the request. After a command timeout, it checks the saved setting without repeating the command. If it cannot read the result, the switches stay locked until a successful refresh. The WebUI checks every four seconds while visible.
+
+The switches show saved preferences. CPU limits and DNS forwarding can take another polling interval to change. Use **Action** to check DNS forwarding.
+
 Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. The **CPU undervolt** card reports **No offset applied** because the module only sets CPU frequency limits.
 
 The WebUI uses locally bundled [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) under the [Apache 2.0 license](module/webroot/material-symbols-LICENSE.txt).
@@ -74,11 +78,12 @@ The CPU saver uses stock frequency steps and writes only `scaling_max_freq`. The
 
 ## Build
 
-Install Git and Rust 1.89 or newer through rustup. Run these commands from the root of a Git checkout in a POSIX shell. On Windows, use Git Bash or MSYS2.
+Install Git and Rust 1.89 or newer through rustup. The WebUI tests use Node.js 20 or newer with no additional packages. Run these commands from the root of a Git checkout in a POSIX shell. On Windows, use Git Bash or MSYS2.
 
 ```sh
 rustup target add aarch64-unknown-linux-musl
 cargo test --locked --workspace
+node --test tests/webui.test.js
 sh tests/power.sh
 sh tests/dns.sh
 cargo run --locked -p packager

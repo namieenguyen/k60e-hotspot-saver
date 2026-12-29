@@ -36,6 +36,8 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --locked --workspace
           cargo test --locked -p hotspot-saver --target aarch64-unknown-linux-musl
+      - name: Test WebUI with a simulated SukiSU bridge
+        run: node --test tests/webui.test.js
       - name: Test shell launchers
         run: |
           shellcheck -s sh -x -P module module/*.sh tests/*.sh

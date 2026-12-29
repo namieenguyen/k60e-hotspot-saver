@@ -1,12 +1,15 @@
 "use strict";
 
 const binary = "/data/adb/modules/k60e_hotspot_saver/hotspot-saver";
-const commands = {
-  status: `${binary} webui-status`,
-  enable: `${binary} saver on`,
-  disable: `${binary} saver off`,
-  enableDns: `${binary} dns on`,
-  disableDns: `${binary} dns off`,
+const saverSetting = {
+  key: "enabled", name: "Hotspot saver",
+  on: "saver on", off: "saver off",
+  enabling: "Resuming hotspot saver…", disabling: "Pausing hotspot saver…",
+};
+const dnsSetting = {
+  key: "dns_enabled", name: "DNS fix",
+  on: "dns on", off: "dns off",
+  enabling: "Enabling DNS fix…", disabling: "Disabling DNS fix…",
 };
 const refreshButton = document.getElementById("refresh");
 const saver = document.getElementById("saver");
@@ -24,8 +27,6 @@ const rows = Array.from(document.querySelectorAll("[data-policy]")).map((row) =>
   frequency: row.querySelector(".frequency"),
   name: row.dataset.policy,
 }));
-let state = null;
-let busy = false;
 let callbackId = 0;
 
 function hasBridge() {
@@ -61,7 +62,7 @@ function exec(command) {
   });
 }
 
-function describeStatus() {
+function describeStatus(state) {
   if (!state) {
     const detail = hasBridge() ? "Could not read the module status. Try refreshing." : "Open this WebUI from SukiSU Manager.";
     return ["Unavailable", "Status unavailable", detail];
@@ -102,16 +103,21 @@ function ghz(khz) {
   return `${(khz / 1_000_000).toFixed(2)} GHz`;
 }
 
-function render() {
-  const [label, title, detail] = describeStatus();
+function render({ confirmed, available, pending, message }) {
+  const state = available ? confirmed : null;
+  const [label, title, detail] = describeStatus(state);
   card.dataset.active = String(label === "Working");
   setText(statusLabel, label);
   setText(statusTitle, title);
   setText(statusDetail, detail);
-  saver.setAttribute("aria-checked", String(Boolean(state?.enabled && state.module_enabled)));
-  const dnsEnabled = Boolean(state?.dns_enabled && state.module_enabled);
-  dns.setAttribute("aria-checked", String(dnsEnabled));
-  setText(dnsStatus, dnsEnabled ? "Tap Action in SukiSU to check forwarding." : "");
+  // If a read fails, leave the last confirmed switch positions visible.
+  saver.setAttribute("aria-checked", String(confirmed?.enabled === true));
+  dns.setAttribute("aria-checked", String(confirmed?.dns_enabled === true));
+  saver.disabled = pending || !state?.module_enabled;
+  dns.disabled = saver.disabled || typeof state?.dns_enabled !== "boolean";
+  notice.dataset.pending = String(pending);
+  setText(notice, message);
+  setText(dnsStatus, state?.module_enabled && state.dns_enabled ? "Tap Action in SukiSU to check forwarding." : "");
   for (const row of rows) {
     const policy = state?.policies.find((item) => item.name === row.name);
     row.element.dataset.capped = String(Boolean(policy?.capped));
@@ -130,42 +136,74 @@ function render() {
   setText(voltage, offset === 0 ? "No offset applied" : `${offset} mV applied`);
 }
 
-async function refresh(settingCommand) {
-  if (busy) return;
-  busy = true;
-  if (settingCommand) {
-    saver.disabled = true;
-    dns.disabled = true;
-    notice.textContent = "";
+function webuiCommands(run, show) {
+  let confirmed = null;
+  let available = false;
+  let busy = false;
+  let pending = null;
+
+  async function readStatus() {
     try {
-      await exec(settingCommand);
+      const next = JSON.parse(await run(`${binary} webui-status`));
+      if (typeof next?.enabled !== "boolean" || typeof next.module_enabled !== "boolean") return false;
+      if (!Array.isArray(next.policies) || next.policies.some((policy) => !policy)) return false;
+      // Older versions omit DNS. Once reported, a missing value is an incomplete read.
+      if (next.dns_enabled !== undefined || confirmed?.dns_enabled !== undefined) {
+        if (typeof next.dns_enabled !== "boolean") return false;
+      }
+      confirmed = next;
+      return true;
     } catch {
-      notice.textContent = "Could not confirm the setting. Check the switch and try again.";
+      return false;
     }
   }
-  try {
-    state = JSON.parse(await exec(commands.status));
-    if (!state || typeof state.enabled !== "boolean" || !Array.isArray(state.policies)) {
-      throw new Error("Invalid module status");
+
+  async function applyChange({ setting, target }) {
+    if (!available) return "Change cancelled. Status unavailable.";
+    if (!confirmed.module_enabled) return "Change cancelled. Module disabled.";
+    if (confirmed[setting.key] === target) return "";
+
+    try {
+      await run(`${binary} ${target ? setting.on : setting.off}`);
+    } catch {
+      // A timeout does not cancel the command. Verify even on failure.
     }
-    render();
-  } catch {
-    state = null;
-    render();
-  } finally {
-    saver.disabled = !state?.module_enabled;
-    dns.disabled = !state?.module_enabled || typeof state.dns_enabled !== "boolean";
+    available = await readStatus();
+    if (!available) return `Could not confirm the change to ${setting.name}. Showing last known settings.`;
+    if (confirmed[setting.key] !== target) {
+      return `${setting.name} is still ${target ? "off" : "on"}. Check the setting and try again.`;
+    }
+    return "";
+  }
+
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    // A tap during an outstanding read sets pending before we resume here.
+    // A tap from idle can use the already confirmed status immediately.
+    if (!pending) available = await readStatus();
+    const message = pending ? await applyChange(pending) : "";
+    pending = null;
     busy = false;
+    show({ confirmed, available, pending: false, message });
   }
+
+  function toggle(setting) {
+    if (pending || !available || !confirmed.module_enabled || typeof confirmed[setting.key] !== "boolean") return;
+    const target = !confirmed[setting.key];
+    pending = { setting, target };
+    const message = target ? setting.enabling : setting.disabling;
+    show({ confirmed, available, pending: true, message });
+    refresh();
+  }
+
+  return { refresh, toggle };
 }
 
-refreshButton.addEventListener("click", () => refresh());
-saver.addEventListener("click", () => {
-  if (state?.module_enabled) refresh(state.enabled ? commands.disable : commands.enable);
-});
-dns.addEventListener("click", () => {
-  if (state?.module_enabled) refresh(state.dns_enabled ? commands.disableDns : commands.enableDns);
-});
+const { refresh, toggle } = webuiCommands(exec, render);
+refreshButton.addEventListener("click", refresh);
+saver.addEventListener("click", () => toggle(saverSetting));
+dns.addEventListener("click", () => toggle(dnsSetting));
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) refresh();
 });

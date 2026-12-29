@@ -18,6 +18,7 @@ rustup target add aarch64-unknown-linux-musl
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
+node --test tests/webui.test.js
 for file in module/*.sh tests/*.sh; do sh -n "$file" || exit 1; done
 shellcheck -s sh -x -P module module/*.sh tests/*.sh
 sh tests/power.sh
