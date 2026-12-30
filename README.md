@@ -53,7 +53,7 @@ You can tap either switch during a status refresh. Both switches lock while the 
 
 The switches show saved preferences. CPU limits and DNS forwarding can take another polling interval to change. Use **Action** to check DNS forwarding.
 
-Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. The **CPU undervolt** card reports **No offset applied** because the module only sets CPU frequency limits.
+Use **Enable hotspot saver** to pause or resume capping. The setting survives reboot. After you pause, the monitor restores its caps on the next poll when it can do so safely. Resuming while the hotspot is already on lets the monitor apply caps on the next poll. **CPU undervolt** shows **No offset applied** when the module reports zero and **Unavailable** if the WebUI cannot read the offset.
 
 The WebUI shows the current maximum for each CPU policy. Only **Capped** rows are highlighted. Tap **Action** to see the target and any verified saved maximum in kHz.
 

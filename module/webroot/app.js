@@ -17,7 +17,6 @@ const dns = document.getElementById("dns");
 const dnsStatus = document.getElementById("dns-status");
 const notice = document.getElementById("notice");
 const card = document.getElementById("status-card");
-const statusLabel = document.getElementById("status-label");
 const statusTitle = document.getElementById("status-title");
 const statusDetail = document.getElementById("status-detail");
 const voltage = document.getElementById("voltage");
@@ -96,23 +95,23 @@ function restorationDetail(state) {
 function describeStatus(state) {
   if (!state) {
     const detail = hasBridge() ? "Could not read the module status. Try refreshing." : "Open this WebUI from SukiSU Manager.";
-    return ["Unavailable", "Status unavailable", detail];
+    return ["Status unavailable", detail];
   }
   const restore = restorationDetail(state);
   if (!state.module_enabled) {
-    return ["Disabled", "Module disabled", restore || "Enable the module in SukiSU Manager."];
+    return ["Module disabled", restore || "Enable the module in SukiSU Manager."];
   }
   if (!state.enabled) {
-    return ["Paused", "Hotspot saver is paused", restore || "Turn on the saver to apply caps during tethering."];
+    return ["Hotspot saver is paused", restore || "Turn on the saver to apply caps during tethering."];
   }
   if (state.hotspot === "unavailable") {
-    return ["Unavailable", "Hotspot state unavailable", restore || "The ap0 interface could not be read."];
+    return ["Hotspot state unavailable", restore || "The ap0 interface could not be read."];
   }
   if (!state.running) {
-    return ["Unavailable", "Monitor is offline", restore || "The saver monitor starts when the phone boots."];
+    return ["Monitor is offline", restore || "The saver monitor starts when the phone boots."];
   }
   if (state.hotspot === "down") {
-    return ["Waiting", "Waiting for hotspot", restore || "Caps apply when the hotspot turns on."];
+    return ["Waiting for hotspot", restore || "Caps apply when the hotspot turns on."];
   }
 
   const states = state.policies.map(policyState);
@@ -120,17 +119,18 @@ function describeStatus(state) {
   const capped = count("capped");
   const stricter = count("stricter_limit");
   if (count("unavailable") === states.length) {
-    return ["Unavailable", "CPU policy status unavailable", "The limits or saved records could not be verified."];
+    return ["CPU policy status unavailable", "The limits or saved records could not be verified."];
   }
   const parts = [];
   if (capped) parts.push(`${capped} ${capped === 1 ? "policy" : "policies"} capped`);
   if (stricter) parts.push(`${stricter} stricter ${stricter === 1 ? "limit" : "limits"}`);
   for (const key of ["superseded", "unowned", "unavailable"]) {
     const total = count(key);
-    if (total) parts.push(`${total} ${key}`);
+    if (key === "superseded" && total) parts.push(`${total} ${total === 1 ? "cap" : "caps"} superseded`);
+    else if (total) parts.push(`${total} ${key}`);
   }
   const detail = parts.join(" · ") || "Hotspot is on · 0 CPU policies capped";
-  return capped ? ["Working", "Hotspot caps active", detail] : ["Inactive", "Hotspot caps inactive", detail];
+  return [capped ? "Hotspot caps active" : "Hotspot caps inactive", detail, capped > 0];
 }
 
 function setText(element, value) {
@@ -143,16 +143,18 @@ function ghz(khz) {
 
 function render({ confirmed, available, pending, message }) {
   const state = available ? confirmed : null;
-  const [label, title, detail] = describeStatus(state);
-  card.dataset.active = String(label === "Working");
-  setText(statusLabel, label);
+  const [title, detail, active = false] = describeStatus(state);
+  card.dataset.active = String(active);
   setText(statusTitle, title);
   setText(statusDetail, detail);
   // If a read fails, leave the last confirmed switch positions visible.
   saver.setAttribute("aria-checked", String(confirmed?.enabled === true));
   dns.setAttribute("aria-checked", String(confirmed?.dns_enabled === true));
-  saver.disabled = pending || !state?.module_enabled;
+  // Keep keyboard focus during confirmation. toggle() ignores taps while pending.
+  saver.disabled = !state?.module_enabled;
   dns.disabled = saver.disabled || typeof state?.dns_enabled !== "boolean";
+  saver.setAttribute("aria-disabled", String(pending || saver.disabled));
+  dns.setAttribute("aria-disabled", String(pending || dns.disabled));
   notice.dataset.pending = String(pending);
   setText(notice, message);
   setText(dnsStatus, state?.module_enabled && state.dns_enabled ? "Tap Action in SukiSU to check forwarding." : "");
@@ -172,8 +174,9 @@ function render({ confirmed, available, pending, message }) {
       setText(row.detail, state ? `${row.name} · Unavailable` : row.name);
     }
   }
-  const offset = state?.applied_offset_mv ?? 0;
-  setText(voltage, offset === 0 ? "No offset applied" : `${offset} mV applied`);
+  const offset = state?.applied_offset_mv;
+  if (!Number.isInteger(offset)) setText(voltage, "Unavailable");
+  else setText(voltage, offset === 0 ? "No offset applied" : `${offset} mV applied`);
 }
 
 function webuiCommands(run, show) {

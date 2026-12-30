@@ -64,8 +64,8 @@ function webui() {
     read: (values = {}) => finish("webui-status", JSON.stringify({ ...status, ...values })),
     idle() { assert.deepEqual(commands, []); },
     locked(expected) {
-      assert.equal(elements.saver.disabled, expected);
-      assert.equal(elements.dns.disabled, expected);
+      assert.equal(elements.saver["aria-disabled"], String(expected));
+      assert.equal(elements.dns["aria-disabled"], String(expected));
     },
   };
 }
@@ -80,12 +80,14 @@ for (const [id, field, command] of [["saver", "enabled", "saver off"], ["dns", "
       ui.locked(false);
       ui[id].click();
       ui.locked(true);
+      assert.equal(ui[id].disabled, false, "pending switch stays focusable");
       assert.equal(ui[id]["aria-checked"], String(status[field]));
       assert.match(ui.notice.textContent, id === "dns" ? /enabling.*DNS/i : /pausing.*saver/i);
       assert.equal(ui.notice.dataset.pending, "true");
       ui.poll();
       ui.saver.click();
       ui.dns.click();
+      assert.equal(ui.notice.textContent, id === "dns" ? "Enabling DNS fix…" : "Pausing hotspot saver…");
       await ui.read();
       ui.locked(true);
       ui.resume();
@@ -101,6 +103,20 @@ for (const [id, field, command] of [["saver", "enabled", "saver off"], ["dns", "
     });
   }
 }
+
+test("only a reported zero offset confirms that no offset was applied", async () => {
+  const ui = webui();
+  await ui.read();
+  assert.equal(ui.voltage.textContent, "Unavailable");
+  ui.poll();
+  await ui.read({ applied_offset_mv: 0 });
+  assert.equal(ui.voltage.textContent, "No offset applied");
+  ui.poll();
+  await ui.finish("webui-status", "", 1);
+  assert.equal(ui.voltage.textContent, "Unavailable");
+  assert.equal(ui.saver.disabled, true);
+  assert.equal(ui.dns.disabled, true);
+});
 
 test("skip a queued write if the fresh status already matches", async () => {
   const ui = webui();
@@ -234,7 +250,7 @@ test("mixed CPU states highlight only the owned cap and announce current limits"
   const ui = webui();
   await ui.read({ hotspot: "up", policies: [superseded, capped, stricter] });
   assert.equal(ui["status-title"].textContent, "Hotspot caps active");
-  assert.equal(ui["status-detail"].textContent, "1 policy capped · 1 stricter limit · 1 superseded");
+  assert.equal(ui["status-detail"].textContent, "1 policy capped · 1 stricter limit · 1 cap superseded");
   for (const [i, label, ghz] of [[0, "Capped", "1.50"], [1, "Stricter limit", "1.60"], [2, "Superseded", "2.40"]]) {
     const row = ui.rows[i];
     assert.equal(row.dataset.capped, String(i === 0));
@@ -298,7 +314,7 @@ test("unverified ownership preserves readable limits and never highlights a coin
   assert.match(ui["status-detail"].textContent, /2 unavailable/);
   ui.poll();
   await ui.read({ hotspot: "up", policies: policies.slice(1) });
-  assert.equal(ui["status-label"].textContent, "Unavailable");
+  assert.equal(ui["status-title"].textContent, "CPU policy status unavailable");
   assert.equal(ui.rows[1].frequency.textContent, "1.60 GHz");
 });
 

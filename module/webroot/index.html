@@ -13,76 +13,69 @@
   <body>
     <main>
       <header class="app-bar">
-        <span class="icon-container brand" aria-hidden="true"><span class="symbol">wifi_tethering</span></span>
-        <div class="app-name">
-          <h1>K60E Hotspot Saver</h1>
-          <p>Redmi K60E</p>
-        </div>
+        <span class="symbol brand" aria-hidden="true">wifi_tethering</span>
+        <h1>K60E Hotspot Saver</h1>
         <button class="refresh" id="refresh" type="button" aria-label="Refresh status">
           <span class="symbol" aria-hidden="true">refresh</span>
         </button>
       </header>
 
       <section class="status-card" id="status-card" aria-live="polite" aria-atomic="true">
-        <p class="status-badge">
+        <h2 id="status-label">
           <span class="symbol" aria-hidden="true">check</span>
-          <span id="status-label">Loading</span>
-        </p>
-        <h2 id="status-title">Checking hotspot saver</h2>
+          <span id="status-title">Checking hotspot saver</span>
+        </h2>
         <p id="status-detail">Reading the monitor and CPU limits.</p>
       </section>
 
-      <section class="setting" aria-labelledby="saver-label">
-        <div>
-          <h2 id="saver-label">Enable hotspot saver</h2>
-          <p id="saver-detail">Apply CPU caps while tethering</p>
-        </div>
-        <button class="switch" id="saver" type="button" role="switch" aria-checked="false" aria-labelledby="saver-label" aria-describedby="saver-detail" disabled>
-          <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
-        </button>
-      </section>
-      <section class="setting" aria-labelledby="dns-label">
-        <div>
-          <h2 id="dns-label">Fix hotspot DNS</h2>
-          <p id="dns-detail">Send IPv4 DNS queries received at the hotspot gateway to Cloudflare (1.1.1.1) in plaintext.</p>
-          <p id="dns-status"></p>
-        </div>
-        <button class="switch" id="dns" type="button" role="switch" aria-checked="false" aria-labelledby="dns-label" aria-describedby="dns-detail dns-status" disabled>
-          <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
-        </button>
-      </section>
+      <div class="settings">
+        <section class="setting" aria-labelledby="saver-label">
+          <div>
+            <h2 id="saver-label">Enable hotspot saver</h2>
+            <p id="saver-detail">Apply CPU caps while tethering</p>
+          </div>
+          <button class="switch" id="saver" type="button" role="switch" aria-checked="false" aria-labelledby="saver-label" aria-describedby="saver-detail" disabled>
+            <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
+          </button>
+        </section>
+        <section class="setting" aria-labelledby="dns-label">
+          <div>
+            <h2 id="dns-label">Fix hotspot DNS</h2>
+            <p id="dns-detail">Forward DNS queries sent to the hotspot’s IPv4 gateway to Cloudflare (1.1.1.1) without encryption.</p>
+            <p id="dns-status"></p>
+          </div>
+          <button class="switch" id="dns" type="button" role="switch" aria-checked="false" aria-labelledby="dns-label" aria-describedby="dns-detail dns-status" disabled>
+            <span class="track" aria-hidden="true"><span class="thumb"><span class="symbol">check</span></span></span>
+          </button>
+        </section>
+      </div>
       <p class="notice" id="notice" role="status"></p>
 
       <section class="group" aria-labelledby="caps-label">
-        <h2 id="caps-label">CPU frequency caps</h2>
+        <div class="group-heading">
+          <h2 id="caps-label">CPU limits</h2>
+          <span>Current max</span>
+        </div>
         <ul class="policies">
           <li data-policy="policy0">
-            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
             <div><strong>Efficiency cores</strong><p class="policy-detail">policy0</p></div>
             <span class="frequency">—</span>
           </li>
           <li data-policy="policy4">
-            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
             <div><strong>Performance cores</strong><p class="policy-detail">policy4</p></div>
             <span class="frequency">—</span>
           </li>
           <li data-policy="policy7">
-            <span class="icon-container chip" aria-hidden="true"><span class="symbol">memory</span></span>
             <div><strong>Prime core</strong><p class="policy-detail">policy7</p></div>
             <span class="frequency">—</span>
           </li>
         </ul>
       </section>
 
-      <section class="group" aria-labelledby="voltage-label">
+      <section class="voltage" aria-labelledby="voltage-label">
         <h2 id="voltage-label">CPU undervolt</h2>
-        <div class="voltage-card">
-          <span class="icon-container voltage-icon" aria-hidden="true"><span class="symbol">bolt</span></span>
-          <div>
-            <p class="voltage-value" id="voltage">No offset applied</p>
-            <p>Frequency caps use stock CPU steps.</p>
-          </div>
-        </div>
+        <p class="voltage-value" id="voltage">—</p>
+        <p>Frequency caps use stock CPU steps.</p>
       </section>
     </main>
   </body>
